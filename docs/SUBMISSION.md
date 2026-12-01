@@ -112,6 +112,57 @@ Price market (Pyth validator — oracle-agnostic proof):
 - Claim + bond refund tx: `5N9pRn55rw2WZaTHR3XkRPcdhHEsh98FQ7Fsw5pHXKwJwW6LbvGHSjroAWdXrKBWs2v2DHmiShmp3XGhTsL44b6S`
 - On-chain CPI log: `validate_price price=7411500000 threshold=7400000000 publish_time=1785267904 -> true`
 
+## The Hackathon Build: Proof-Gated Resolution for pm-AMM (Dec 1–8 window)
+
+Everything in this section was built during the hackathon week; the
+sections above it are the disclosed open-source foundation it extends.
+
+**The one-line delta:** pm-AMM's own README lists its top
+knowingly-accepted risk as "centralized admin-only resolution." We
+removed it — a pm-AMM Bet Vault whose `resolver` is the Stoppage PDA
+can be resolved by exactly one signer in existence: our settlement
+program, which refuses to sign `resolve_bet_vault` until a validator
+verifies the proof on-chain in the same transaction.
+
+**Mechanism (no pm-AMM code changes; MIT program live on devnet +
+mainnet):** the operator creates the vault via the pm-AMM SDK with
+`resolver = pmamm_resolver PDA`. pm-AMM's `launch_bet_vault` then
+makes the vault PDA the market's `authority` — their own comment: "no
+key can sign resolve_market for that market." The market's only
+remaining resolution door is `resolve_bet_vault`, gated on the
+resolver. New settlement-program instruction `resolve_pmamm_vault`:
+proof-verify CPI into the bound validator (same oracle-agnostic
+contract as `resolve_market`), then — only on a verified proof — the
+PDA signs the `resolve_bet_vault` CPI. Failed proof ⇒ the whole
+transaction reverts. Commits, swaps, LP, and claims stay permissionless
+stock pm-AMM.
+
+**Verified on devnet (vault `197132333095470`, market
+`FkXJrbcmHwYWD6bhsskcYTn1Wxa13JuySs1n9Cye5PjA`):**
+
+- Vault created with resolver = Stoppage PDA `35Pay49vkpUsxGr7asXMkVsK1cDuNbaNyQJghWssHYwi`:
+  `5mqYeUV3BZAQ4Yzb2n8WCAEzH4VUhfU7L1oBdqG79qZg85xcWT8KYnPuNHvbsXFPoLt1vMLWHduEwGuKknbdB9PR`
+- 12 mUSDC committed YES, 8 NO; launched via stock pm-AMM:
+  `5FyhWsEZTnreF35ccXhLLwwJenR9dHEd8mVSJTk5LurymxRnZbw8L9WKV3aHNH7pfz2XCHxn72uS3rNVh6nN2CfE`
+- **Negative test:** a raw key calling `resolve_bet_vault` directly is
+  rejected by pm-AMM — `custom program error: 0x1778` (Unauthorized).
+- **Proof-gated resolve (atomic tx):** validator log
+  `validate_attestation stat_key=3 value=90 op=0 threshold=75 -> true`,
+  then the PDA signed the vault CPI:
+  `5vwmpQyNUBFBJyUHGk3CMPWBoUWi8yXbL2Mt8uF8ozsvE9nURigKwVzwDtRYqdQ8CZX676RUjxxsYFGqWJQ2PeF1`
+- Permissionless `settle_bet_vault` + winner's claim paid:
+  `3KkWvqYP3rW7pzUeGZWKp2TEsuBWZCdC6SrmiL2qfmp9A5JPRNiJp7iFqV1rCyp8FxFwKqQMn4e16omYzBRHAod1`,
+  `3cXAoCxiJ5DQpovso8aBMNuePyMksjQXBvLXEfR7pGpcWKw6NfRVX6Q1Jo1ThuwGFR5DHdNu1bjnfK7XGGtqj2hZ`
+
+**Runnable:** `examples/pm-amm-desk/vault.ts` is the whole desk —
+create (resolver pinned) → commit → launch → settle proof-gated →
+finalize → claim, against the live pm-AMM program. In-app surface:
+`/pmamm` reads the vaults from chain and renders each resolution's
+proof receipt through the same oracle-agnostic proof route the sports
+markets use. Bounty fit: the pm-AMM is the market engine itself (the
+pot is the liquidity; uniform-LVR curve from the paper), Stoppage is
+its resolution layer — the piece their docs flag as the missing one.
+
 ## Interface Progress
 
 - The app shell now uses a single persistent instrument nav across the match
