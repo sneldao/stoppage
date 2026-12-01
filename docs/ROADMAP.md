@@ -150,9 +150,19 @@ session (no pm-AMM code changes):
   atomic. Failed proof reverts; no other resolution path exists.
 
 pm-AMM source cloned to `/tmp/pm-amm` (4.4MB) for reference; its IDL
-is the integration surface. Risks and mitigations (CU budget 400k
-mutative-ix rule, World/Chainlink judge tension, bounty traction
-weighting) in hackathons.md §5. Pitch skeleton: PITCH-PERPS-PM.md.
+is the integration surface. **Refined the same day after reading
+their Bet Vault v2 source:** vaults take a configurable
+`resolver: pubkey`, and `launch_bet_vault` sets
+`market.authority` = the vault PDA — "resolve_market needs the PDA
+to sign, which no key can." The chosen seam is therefore
+`resolve_bet_vault` (gated on `vault.resolver`): operators create
+vaults with our resolver PDA via the pm-AMM SDK alone; our program
+grows one instruction, `resolve_pmamm_vault` (proof-verify CPI →
+signed `resolve_bet_vault` CPI, atomic). The binary-market
+initialize-market path is the recorded fallback. Risks and
+mitigations (CU budget 400k mutative-ix rule, World/Chainlink judge
+tension, bounty traction weighting) in hackathons.md §5. Pitch
+skeleton: PITCH-PERPS-PM.md.
 
 ## Colosseum Copilot landscape research (2026-10-07)
 

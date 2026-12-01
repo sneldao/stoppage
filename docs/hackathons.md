@@ -470,18 +470,34 @@ the trust step we delete.
 
 **Mechanism (validated against their source, no pm-AMM code changes):**
 
-- `initialize_market` sets `market.authority` = the creating signer.
-  Our settlement program CPIs it with a **resolver PDA** as that signer
-  (`invoke_signed`), so the market's resolution authority is a Stoppage
-  PDA from birth.
-- Deposit, swap, LP residual claims, and `claim_winnings` are already
-  permissionless — liquidity and trading stay open to everyone.
-- New instruction `resolve_pmamm_market`: first CPI into the market's
-  bound validator (TxLINE Merkle proof / attestation / Pyth) exactly as
-  our peer-vault settle does; only on a verified proof, CPI
-  `resolve_market(winning_side)` signed by the resolver PDA. Failed
-  proof ⇒ the whole transaction reverts; the market cannot resolve any
-  other way — there is no admin path, by construction.
+Two integration seams exist; the **Bet Vault v2 path is the chosen one**
+(decided 2026-12-01, simpler and a stronger story):
+
+- *Bet Vault v2 (chosen):* `initialize_bet_vault` takes a
+  **`resolver: pubkey`** arg; `launch_bet_vault` inlines
+  `initialize_market` with `market.authority = the vault PDA` — their
+  own comment: "resolve_market needs the PDA to sign, which no key
+  can." The vault market's only resolution door is
+  `resolve_bet_vault`, gated on `vault.resolver == signer`. Pin our
+  resolver PDA as `resolver` and **no one can resolve that market
+  except our program, which signs only after a proof verifies**.
+  Creation stays fully operator-side (their SDK, no Stoppage code in
+  it); commit/launch/claim are permissionless; our program grows one
+  instruction, `resolve_pmamm_vault` (proof-verify CPI → signed
+  `resolve_bet_vault` CPI, atomic). Void-fallback (resolver never
+  resolves) exists as their safety valve if we disappear.
+- *Binary-market path (fallback/expansion):* `initialize_market` sets
+  `market.authority` = creating signer; our program CPIs it with a
+  resolver PDA as that signer. More moving parts (PDA pays rent,
+  creation runs through our program); keep for standalone binary
+  markets if the vault flow hits a wall.
+
+**Encoding facts (from their source/IDL):** program
+`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` (devnet+mainnet);
+`Side` borsh enum `Yes=0, No=1`; `resolve_bet_vault` accounts
+[resolver(signer), bet_vault(mut), market(mut)], arg
+`winning_side: Side`; devnet mock USDC
+`3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`.
 
 **Fit table**
 
@@ -514,15 +530,16 @@ the trust step we delete.
 
 1. **Dec 1–2:** pm-AMM devnet recon (mock USDC
    `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`) — hand-run
-   initialize/deposit/swap/resolve via `@pm-amm/sdk` to confirm the
-   CPI shapes; then the resolver-PDA `initialize_market` CPI from our
-   program.
-2. **Dec 2–4:** `resolve_pmamm_market` (proof CPI → resolve CPI,
-   atomic) + registry/binding of pm-AMM market id ↔ claim ↔ validator
-   config; tests.
-3. **Dec 4–6:** UI surface (create a proof-gated pm-AMM market, trade
-   it, show the resolution proof panel) + settle at least one real
-   devnet market end-to-end with tx sigs recorded here.
+   vault create (resolver = our PDA) → commit → launch → resolve via
+   `@pm-amm/sdk` to confirm shapes and CU cost; then
+   `resolve_pmamm_vault` in our program (proof CPI → signed
+   `resolve_bet_vault` CPI, atomic).
+2. **Dec 2–4:** `resolve_pmamm_vault` + tests; receipt/event reuse so
+   the receipts board renders pm-AMM resolutions unchanged.
+3. **Dec 4–6:** Demo surface: vault desk example (create with our
+   resolver PDA → commit → launch → trade/claim) + resolution proof
+   panel; settle at least one real devnet vault market end-to-end
+   with tx sigs recorded here.
 4. **Dec 6–8:** demo video (act structure in PITCH-PERPS-PM.md),
    prior-work disclosure, submission with edits-allowed-until-close.
 
