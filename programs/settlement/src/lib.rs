@@ -176,6 +176,22 @@ pub mod settlement {
         Ok(())
     }
 
+    /// Initialize the `pmamm_resolver` PDA as a rent-exempt on-chain
+    /// account. One-time setup, permissionless, ~0.0015 SOL from the payer.
+    ///
+    /// The PDA must exist as an account before it can ride in a
+    /// resolve_pmamm_vault transaction (the runtime rejects transactions
+    /// that carry nonexistent accounts in the CPI signer's context). It
+    /// carries only its bump and a timestamp — it never holds funds and
+    /// never has a role besides signing `resolve_bet_vault`.
+    pub fn init_pmamm_resolver(ctx: Context<InitPmammResolver>) -> Result<()> {
+        let clock = Clock::get()?;
+        let resolver = &mut ctx.accounts.resolver;
+        resolver.created_at = clock.unix_timestamp;
+        resolver.bump = ctx.bumps.resolver;
+        Ok(())
+    }
+
     /// Resolve a pm-AMM bet-vault market: verify the proof on-chain, then
     /// — and only then — sign the vault's `resolve_bet_vault` CPI with
     /// the `pmamm_resolver` PDA.
@@ -254,22 +270,28 @@ pub mod settlement {
 
         // 2) Resolution CPI — the resolver PDA signs. Built in-program
         // (discriminator + one Side byte) so the caller cannot redirect
-        // the PDA's signature to any other pm-AMM instruction.
+        // the PDA's signature to any other pm-AMM instruction. The
+        // pm-AMM program's own account info rides along — invoke_signed
+        // needs every account in the instruction, program included.
         let mut resolve_ix_data = RESOLVE_BET_VAULT_IX.to_vec();
         resolve_ix_data.push(winning_side);
         let resolve_ix = Instruction {
             program_id: PM_AMM_PROGRAM_ID,
             data: resolve_ix_data,
             accounts: vec![
-                AccountMeta::new(ctx.accounts.resolver_pda.key(), true),
-                AccountMeta::new(ctx.accounts.bet_vault.key(), true),
-                AccountMeta::new(ctx.accounts.market.key(), true),
+                // AccountMeta::new(key, IS_SIGNER): the resolver PDA signs
+                // (invoke_signed supplies its signature via seeds); the
+                // vault and market are writable but NOT signers.
+                AccountMeta::new_readonly(ctx.accounts.resolver_pda.key(), true),
+                AccountMeta::new(ctx.accounts.bet_vault.key(), false),
+                AccountMeta::new(ctx.accounts.market.key(), false),
             ],
         };
         let resolver_bump = ctx.bumps.resolver_pda;
         invoke_signed(
             &resolve_ix,
             &[
+                ctx.accounts.pm_amm_program.to_account_info(),
                 ctx.accounts.resolver_pda.to_account_info(),
                 ctx.accounts.bet_vault.to_account_info(),
                 ctx.accounts.market.to_account_info(),
@@ -340,18 +362,35 @@ pub struct ResolveMarket<'info> {
 }
 
 #[derive(Accounts)]
+pub struct InitPmammResolver<'info> {
+    /// Permissionless — anyone can pay the one-time rent.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(
+        init,
+        payer = payer,
+        space = PmammResolver::SPACE,
+        seeds = [b"pmamm_resolver"],
+        bump,
+    )]
+    pub resolver: Account<'info, PmammResolver>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
 pub struct ResolvePmammVault<'info> {
     /// Permissionless keeper — anyone can submit the proof. The proof is
     /// the authority, not the caller.
     #[account(mut)]
     pub resolver: Signer<'info>,
     /// The Stoppage resolver PDA pinned as `vault.resolver` at the
-    /// operator's `initialize_bet_vault`. It holds no funds and has no
-    /// role besides signing `resolve_bet_vault` — which this program only
+    /// operator's `initialize_bet_vault`. Its account exists only as a
+    /// rent-exempt marker (init_pmamm_resolver, one-time) — no role
+    /// besides signing `resolve_bet_vault`, which this program only
     /// does after a proof verifies. Derivation enforced by the seeds
     /// constraint; pm-AMM re-checks `vault.resolver == this key` in the
     /// CPI.
-    /// CHECK: seeds-checked PDA, never carries lamports.
+    /// CHECK: seeds-checked PDA marker account.
     #[account(seeds = [b"pmamm_resolver"], bump)]
     pub resolver_pda: UncheckedAccount<'info>,
     /// The pm-AMM BetVault (mut inside the CPI). All structural checks —
@@ -366,6 +405,12 @@ pub struct ResolvePmammVault<'info> {
     /// (market.key() == vault.market, authority == vault PDA).
     #[account(mut)]
     pub market: UncheckedAccount<'info>,
+    /// The pm-AMM program — the CPI target. Address-pinned so a fake
+    /// program can never stand in; the runtime enforces executability.
+    /// CHECK: address-checked (PM_AMM_PROGRAM_ID), invoked only with the
+    /// in-program-built resolve_bet_vault payload.
+    #[account(address = PM_AMM_PROGRAM_ID)]
+    pub pm_amm_program: UncheckedAccount<'info>,
     #[account(
         init,
         payer = resolver,
@@ -398,6 +443,18 @@ pub struct Resolution {
 
 impl Resolution {
     pub const SPACE: usize = 8 + 32 + 1 + 32 + 32 + 32 + 8 + 1;
+}
+
+/// The resolver PDA's on-chain marker. Holds nothing but its birth date
+/// and bump — it exists only so the PDA can travel in a transaction.
+#[account]
+pub struct PmammResolver {
+    pub created_at: i64,
+    pub bump: u8,
+}
+
+impl PmammResolver {
+    pub const SPACE: usize = 8 + 8 + 1;
 }
 
 // ── Events ──────────────────────────────────────────────────────────

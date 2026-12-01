@@ -178,6 +178,54 @@ instructions untouched), get mock USDC (their faucet app URL or
 t.me/sparkdotfun/4496), run the vault-desk e2e on devnet and record
 tx sigs here, then UI surface + demo video per the §5 plan.
 
+**Devnet e2e LANDED (2026-12-01, evening):** the upgraded settlement
+program is deployed (`resolve_pmamm_vault` + `init_pmamm_resolver`,
+IDL synced; program data extended 254928→265168 after the CLI
+under-requested — Solana requires ≥10240-byte extension chunks).
+The full pm-AMM vault loop ran proof-gated on devnet, vault
+`197132333095470` (`Cticx6hq…`), market
+`FkXJrbcmHwYWD6bhsskcYTn1Wxa13JuySs1n9Cye5PjA`:
+
+- Create (resolver = `pmamm_resolver` PDA `35Pay49vk…`):
+  `5mqYeUV3BZAQ4Yzb2n8WCAEzH4VUhfU7L1oBdqG79qZg85xcWT8KYnPuNHvbsXFPoLt1vMLWHduEwGuKknbdB9PR`
+- Commits: 12 mUSDC YES + 8 mUSDC NO (sig in desk console output).
+- Launch (pm-AMM's own flow, vault PDA becomes market authority):
+  `5FyhWsEZTnreF35ccXhLLwwJenR9dHEd8mVSJTk5LurymxRnZbw8L9WKV3aHNH7pfz2XCHxn72uS3rNVh6nN2CfE`
+- **Negative test:** raw key calling `resolve_bet_vault` directly →
+  pm-AMM `0x1778` Unauthorized. No key can resolve this market.
+- **Proof-gated resolve (the primitive, atomic):** validator log
+  `validate_attestation stat_key=3 value=90 op=0 threshold=75 -> true`,
+  then the PDA signed `resolve_bet_vault`:
+  `5vwmpQyNUBFBJyUHGk3CMPWBoUWi8yXbL2Mt8uF8ozsvE9nURigKwVzwDtRYqdQ8CZX676RUjxxsYFGqWJQ2PeF1`
+- Finalize (`settle_bet_vault`, permissionless):
+  `3KkWvqYP3rW7pzUeGZWKp2TEsuBWZCdC6SrmiL2qfmp9A5JPRNiJp7iFqV1rCyp8FxFwKqQMn4e16omYzBRHAod1`
+- Claim: `3cXAoCxiJ5DQpovso8aBMNuePyMksjQXBvLXEfR7pGpcWKw6NfRVX6Q1Jo1ThuwGFR5DHdNu1bjnfK7XGGtqj2hZ`
+- Desk: `CafBfgku4hLvwdzJHXAq23u9zwZHgYyZEbPjFudpzbs` (keypair
+  examples/pm-amm-desk/desk-keypair.json, gitignored).
+
+**Fixes shipped during the e2e (all in this window's commits):**
+`init_pmamm_resolver` (the runtime rejects txs carrying the
+nonexistent resolver PDA — now a one-time rent-exempt marker,
+auto-created in settle); the pm-AMM program account now rides in
+the instruction (invoke_signed needs the CPI target's own info);
+SDK key order matches the Rust struct (Anchor is positional);
+the CPI metas mark vault/market writable-not-signer and the PDA
+readonly-signer (`AccountMeta::new(key, is_signer)` — not writable);
+vault.ts scales fractional thresholds to integer tenths (i64 claims)
+and defaults FAUCET_URL to the official pm-AMM devnet faucet
+(pm-amm-devnet.vercel.app/api/faucet, body `{wallet}`, 1000 mUSDC).
+Housekeeping: dead vault `FhTXj8qCy…` (short market window) holds
+20 mUSDC — `refundBet` when bored; deploy wallet note: public devnet
+RPC flakes on buffer writes, the Helius devnet endpoint in
+apps/web/.env.local is the reliable path (already deploy.sh's
+DEPLOY_RPC_URL override).
+
+**Remaining for the submission:** UI surface (vault desk page +
+proof panel on the receipts board), the ≤3 min demo video
+(PITCH-PERPS-PM.md act structure), prior-work disclosure, and the
+hackathons.solana.com submission itself (edits allowed until Dec 8
+4pm ET — submit early, keep editing).
+
 ## Colosseum Copilot landscape research (2026-10-07)
 
 First actual use of the Copilot evidence API for this repo — the §4

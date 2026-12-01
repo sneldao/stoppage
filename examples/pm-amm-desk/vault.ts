@@ -13,6 +13,8 @@
  * devnet): commits seed the pot, launch turns it into AMM liquidity,
  * winners claim. Stoppage appears exactly once — at resolution.
  *
+ *   npx tsx examples/pm-amm-desk/vault.ts faucet
+ *   npx tsx examples/pm-amm-desk/vault.ts init-resolver   # one-time PDA marker (auto in settle)
  *   npx tsx examples/pm-amm-desk/vault.ts create --name "EPL: punts over 7.5" \
  *       --stat-key 3 --op gte --threshold 7.5 --fixture-ref tsdb:401872972 \
  *       --commit-secs 120 --market-secs 600 --min-total 20
@@ -59,6 +61,7 @@ import {
   attestationOracle,
   buildAttestationMessage,
   buildInitializeAttestationConfigIx,
+  buildInitPmammResolverIx,
   buildResolvePmammVaultIxFromOracle,
   deriveAttestationConfigPda,
   derivePmammResolverPda,
@@ -68,7 +71,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KEYPAIR_PATH = process.env.DESK_KEYPAIR_PATH ?? path.join(HERE, "desk-keypair.json");
 const REGISTRY = process.env.VAULT_REGISTRY_PATH ?? path.join(HERE, ".vault-registry.json");
 const RPC = process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
-const FAUCET_URL = process.env.FAUCET_URL; // pm-AMM mock-USDC faucet (devnet)
+const FAUCET_URL =
+  process.env.FAUCET_URL ?? "https://pm-amm-devnet.vercel.app/api/faucet"; // official pm-AMM devnet faucet
 
 interface VaultEntry {
   vaultId: number;
@@ -78,6 +82,9 @@ interface VaultEntry {
   statKey: number;
   op: number;
   threshold: number;
+  /** Claim values are integers on-chain; a fractional threshold is
+   *  scaled (e.g. 7.5 → 75 with scale 10) and observed values with it. */
+  scale: number;
   fixtureRef: string;
   referenceTs: number;
   marketPda?: string;
@@ -197,7 +204,7 @@ function argNum(name: string): number | undefined {
 async function cmdFaucet(desk: Keypair): Promise<void> {
   if (!FAUCET_URL) {
     console.log(
-      `set FAUCET_URL to the pm-AMM mock-USDC faucet (POST { address }), or ask in t.me/sparkdotfun/4496.\n` +
+      `set FAUCET_URL to the pm-AMM mock-USDC faucet (POST { wallet }), or ask in t.me/sparkdotfun/4496.\n` +
         `your address: ${desk.publicKey.toBase58()} · collateral: ${PM_AMM_DEVNET_COLLATERAL}`
     );
     return;
@@ -205,7 +212,7 @@ async function cmdFaucet(desk: Keypair): Promise<void> {
   const res = await fetch(FAUCET_URL, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ address: desk.publicKey.toBase58() }),
+    body: JSON.stringify({ wallet: desk.publicKey.toBase58() }),
   });
   console.log(`faucet ${res.status}: ${await res.text()}`);
 }
@@ -225,6 +232,17 @@ async function main(): Promise<void> {
 
   if (cmd === "faucet") return void (await cmdFaucet(desk));
 
+  if (cmd === "init-resolver") {
+    const info = await connection.getAccountInfo(resolverPda);
+    if (info) {
+      console.log(`resolver PDA ${resolverPda.toBase58()} already exists`);
+      return;
+    }
+    const sig = await sendAndConfirm(desk, [buildInitPmammResolverIx(desk.publicKey)], "init resolver PDA");
+    console.log(`resolver PDA ${resolverPda.toBase58()} initialized (${sig})`);
+    return;
+  }
+
   if (cmd === "create") {
     const name = arg("name");
     const statKey = argNum("stat-key");
@@ -236,6 +254,9 @@ async function main(): Promise<void> {
     }
     const op = opWord === "eq" ? ATTESTATION_OPS.eq : opWord === "lte" ? ATTESTATION_OPS.lte : ATTESTATION_OPS.gte;
     const statement = `${arg("stat") ?? "prop"}_${opWord === "gte" ? "over" : opWord === "lte" ? "under" : "equals"}:${threshold}:${fixtureRef}`;
+    // The attestation validator compares i64s, so fractional thresholds are
+    // scaled to integer tenths (7.5 → 75); observed values get the same scale.
+    const scale = Number.isInteger(threshold) ? 1 : 10;
     const out = await client.send.createBetVault({
       name: name.slice(0, 64),
       commitDurationSecs: argNum("commit-secs") ?? 120,
@@ -252,7 +273,8 @@ async function main(): Promise<void> {
       statement,
       statKey,
       op,
-      threshold,
+      threshold: threshold * scale,
+      scale,
       fixtureRef,
       referenceTs: Math.floor(Date.now() / 1000),
     };
@@ -311,21 +333,35 @@ async function main(): Promise<void> {
       console.log(`already resolved: ${v.winningSide === 1 ? "YES" : "NO"}`);
       return;
     }
+    // Fractional thresholds live on-chain as scaled integers (e.g. 7.5 → 75,
+    // scale 10), so the observed value is scaled the same way.
+    const scale = entry.scale ?? 1;
+    const scaledValue = value * scale;
     const holds =
       entry.op === ATTESTATION_OPS.eq
-        ? value === entry.threshold
+        ? scaledValue === entry.threshold
         : entry.op === ATTESTATION_OPS.lte
-          ? value <= entry.threshold
-          : value >= entry.threshold;
+          ? scaledValue <= entry.threshold
+          : scaledValue >= entry.threshold;
     const winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
-    console.log(`settling "${entry.statement}" observed=${value} → ${holds ? "YES" : "NO"} wins`);
+    console.log(`settling "${entry.statement}" observed=${value} (scaled ${scaledValue}) → ${holds ? "YES" : "NO"} wins`);
 
     await ensureConfig(desk);
+    // The resolver PDA must exist as an account to ride in the tx —
+    // one-time marker, auto-created here if missing.
+    if (!(await connection.getAccountInfo(resolverPda))) {
+      const initSig = await sendAndConfirm(
+        desk,
+        [buildInitPmammResolverIx(desk.publicKey)],
+        "init resolver PDA"
+      );
+      console.log(`resolver PDA ${resolverPda.toBase58()} initialized (${initSig})`);
+    }
     const obsTs = Math.floor(Date.now() / 1000);
     const observation = {
       fixtureRef: Buffer.from(`prop:${entry.fixtureRef}`).subarray(0, 16),
       statKey: entry.statKey,
-      value: BigInt(value),
+      value: BigInt(scaledValue),
       obsTs,
     };
     const message = buildAttestationMessage(observation);

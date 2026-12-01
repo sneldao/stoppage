@@ -493,6 +493,9 @@ export function buildResolvePmammVaultIx(
     { pubkey: derivePmammResolverPda()[0], isSigner: false, isWritable: false },
     { pubkey: betVault, isSigner: false, isWritable: true },
     { pubkey: market, isSigner: false, isWritable: true },
+    // pm_amm_program sits between market and resolution in the Rust
+    // accounts struct — Anchor matches accounts positionally.
+    { pubkey: new PublicKey(PM_AMM_PROGRAM_ID), isSigner: false, isWritable: false },
     { pubkey: deriveResolutionPda(market)[0], isSigner: false, isWritable: true },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     // remaining_accounts: validator program first, then its readonly accounts
@@ -508,5 +511,27 @@ export function buildResolvePmammVaultIx(
     programId: new PublicKey(SETTLEMENT_PROGRAM_ID),
     data,
     keys,
+  });
+}
+
+/**
+ * Build the one-time init_pmamm_resolver instruction: create the
+ * resolver PDA as a rent-exempt marker account (~0.0015 SOL from the
+ * payer). Idempotent at the caller — skip if the PDA already exists.
+ * The PDA must exist before it can ride in a resolve_pmamm_vault
+ * transaction.
+ */
+export function buildInitPmammResolverIx(payer: PublicKey): TransactionInstruction {
+  // sha256("global:init_pmamm_resolver")[0..8]
+  const discriminator = Buffer.from([222, 122, 230, 184, 156, 9, 129, 230]);
+  const [resolverPda] = derivePmammResolverPda();
+  return new TransactionInstruction({
+    programId: new PublicKey(SETTLEMENT_PROGRAM_ID),
+    data: discriminator,
+    keys: [
+      { pubkey: payer, isSigner: true, isWritable: true },
+      { pubkey: resolverPda, isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
   });
 }
