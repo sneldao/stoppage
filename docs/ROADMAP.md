@@ -118,7 +118,6 @@ prior hackathon work must be disclosed. Stocklana (tokenized stocks,
 closed Sept 25) was assessed and skipped as off-identity.
 
 ## Perps & PM hackathon entry decided + pm-AMM delta (2026-12-01)
-
 **Next entry: Solana Foundation's Perps and Prediction Markets
 hackathon, submissions due Dec 8, 2026 4pm ET.** Landscape research
 (2026-12-01, Colosseum Copilot precedents + live-market web survey)
@@ -163,6 +162,21 @@ initialize-market path is the recorded fallback. Risks and
 mitigations (CU budget 400k mutative-ix rule, World/Chainlink judge
 tension, bounty traction weighting) in hackathons.md §5. Pitch
 skeleton: PITCH-PERPS-PM.md.
+
+**Built day one (commits 5cedf4e..e3392d5):** `resolve_pmamm_vault`
+in the settlement program (proof-verify CPI → in-program-built
+`resolve_bet_vault` CPI signed by the `pmamm_resolver` PDA — SBF
+build green); SDK builders `buildResolvePmammVaultIx` +
+`buildResolvePmammVaultIxFromOracle` (same adapter contract, any
+oracle plugs in); `examples/pm-amm-desk/vault.ts` — the full runnable
+desk (create/commit/launch/status/settle/finalize/claim against
+pm-AMM devnet, mock USDC). `@pm-amm/sdk@0.2.0` added as an SDK dep;
+node_modules install on this machine is scoped and light (75MB).
+tsc clean on all new code. **Not yet done (next session):** deploy
+the upgraded settlement program to devnet (additive, existing
+instructions untouched), get mock USDC (their faucet app URL or
+t.me/sparkdotfun/4496), run the vault-desk e2e on devnet and record
+tx sigs here, then UI surface + demo video per the §5 plan.
 
 ## Colosseum Copilot landscape research (2026-10-07)
 
