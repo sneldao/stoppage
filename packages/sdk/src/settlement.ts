@@ -403,3 +403,110 @@ export function formatPriceMatchId(matchId: string): string {
   const ts = formatStatementRef(ref);
   return ts ? `${pair} window · ${ts}` : matchId;
 }
+
+// ── resolve_pmamm_vault instruction builder (pm-AMM bridge) ─────────
+//
+// The pm-AMM Bet Vault v2 flow (github.com/EwanSpark/pm-amm, program
+// live on devnet + mainnet under the same id): an operator creates a
+// vault with initialize_bet_vault(resolver = PMAMM_RESOLVER_PDA),
+// anyone commits, and launch_bet_vault creates the AMM market with the
+// vault PDA as market.authority — so no key can ever resolve it. The
+// market's only resolution door is resolve_bet_vault, gated on
+// vault.resolver: the Stoppage resolver PDA. This builder targets the
+// settlement program's resolve_pmamm_vault, which verifies the proof
+// first and signs the vault CPI only on a verified proof.
+
+/** pm-AMM program id — identical on devnet and mainnet. */
+export const PM_AMM_PROGRAM_ID = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
+
+/** pm-AMM devnet mock USDC (6 decimals). Mainnet uses real USDC. */
+export const PM_AMM_DEVNET_COLLATERAL = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
+
+/**
+ * The Stoppage resolver PDA: the key operators pin as a Bet Vault's
+ * `resolver`. Holds no funds and no role except signing the vault's
+ * resolve_bet_vault CPI after the settlement program has verified a
+ * proof on-chain.
+ */
+export function derivePmammResolverPda(): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("pmamm_resolver")],
+    new PublicKey(SETTLEMENT_PROGRAM_ID)
+  );
+}
+
+/**
+ * Build the resolve_pmamm_vault instruction for the settlement
+ * program.
+ *
+ * The proof-verify contract is identical to buildResolveMarketIx: the
+ * validator program id and its readonly accounts ride in
+ * remaining_accounts, and the caller supplies the complete validator
+ * instruction data (discriminator + args, e.g.
+ * buildTxlineValidateStatData).
+ *
+ * @param resolver - The keeper/agent wallet (permissionless)
+ * @param betVault - The pm-AMM BetVault account (resolver must be the
+ *                   Stoppage PDA; enforced inside the vault CPI)
+ * @param market - The AMM market the vault launched
+ * @param validatorProgram - The oracle validator program id
+ * @param validatorAccounts - Readonly accounts the validator reads
+ * @param statement - The human-readable statement being proven
+ * @param merkleRoot - The anchored Merkle root (32 bytes)
+ * @param winningSide - pm-AMM Side: 0 = Yes (claim holds), 1 = No
+ * @param validatorIxData - Complete validator instruction data
+ */
+export function buildResolvePmammVaultIx(
+  resolver: PublicKey,
+  betVault: PublicKey,
+  market: PublicKey,
+  validatorProgram: PublicKey,
+  validatorAccounts: PublicKey[],
+  statement: string,
+  merkleRoot: Uint8Array,
+  winningSide: number,
+  validatorIxData: Buffer
+): TransactionInstruction {
+  // sha256("global:resolve_pmamm_vault")[0..8]
+  const discriminator = Buffer.from([1, 223, 20, 197, 39, 84, 245, 24]);
+
+  const statementBuf = Buffer.from(statement, "utf8");
+  const statementEncoded = Buffer.concat([
+    encodeU32(statementBuf.length),
+    statementBuf,
+  ]);
+  const validatorDataEncoded = Buffer.concat([
+    encodeU32(validatorIxData.length),
+    validatorIxData,
+  ]);
+
+  const data = Buffer.concat([
+    discriminator,
+    statementEncoded, // String
+    Buffer.from(merkleRoot), // [u8; 32]
+    encodeU8(winningSide), // u8 (pm-AMM Side: 0=Yes, 1=No)
+    validatorDataEncoded, // Vec<u8>
+  ]);
+
+  const keys = [
+    { pubkey: resolver, isSigner: true, isWritable: true },
+    { pubkey: derivePmammResolverPda()[0], isSigner: false, isWritable: false },
+    { pubkey: betVault, isSigner: false, isWritable: true },
+    { pubkey: market, isSigner: false, isWritable: true },
+    { pubkey: deriveResolutionPda(market)[0], isSigner: false, isWritable: true },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    // remaining_accounts: validator program first, then its readonly accounts
+    { pubkey: validatorProgram, isSigner: false, isWritable: false },
+    ...validatorAccounts.map((acc) => ({
+      pubkey: acc,
+      isSigner: false,
+      isWritable: false,
+    })),
+  ];
+
+  return new TransactionInstruction({
+    programId: new PublicKey(SETTLEMENT_PROGRAM_ID),
+    data,
+    keys,
+  });
+}
