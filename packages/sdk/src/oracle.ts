@@ -31,6 +31,7 @@ import { ATTESTATION_VALIDATOR_PROGRAM_ID, PYTH_VALIDATOR_PROGRAM_ID } from "./p
 import { writeI64LE, writeU64LE } from "./escrow";
 import {
   buildResolveMarketIx,
+  buildResolvePmammVaultIx,
   buildTxlineValidateStatData,
   deriveDailyScoresRootsPda,
   type ScoresBatchSummary,
@@ -490,6 +491,41 @@ export function buildResolveMarketIxFromOracle(
     statement,
     spec.merkleRoot,
     outcome,
+    spec.instructionData
+  );
+}
+
+/**
+ * Build a resolve_pmamm_vault instruction from an oracle's verify spec.
+ *
+ * The pm-AMM Bet Vault sibling of buildResolveMarketIxFromOracle: same
+ * adapters, same proof shape — the only difference is where the
+ * verified bool goes. resolve_market writes a receipt the Stoppage
+ * market program consumes; resolve_pmamm_vault signs the vault's
+ * resolve_bet_vault CPI with the Stoppage resolver PDA (which the
+ * settlement program refuses to do until the proof verifies). Swap
+ * `oracle` to change the data source; the vault, receipt PDA, and
+ * event shape never change.
+ */
+export function buildResolvePmammVaultIxFromOracle(
+  oracle: SettlementOracle,
+  resolver: PublicKey,
+  betVault: PublicKey,
+  market: PublicKey,
+  statement: string,
+  winningSide: number,
+  proof: unknown
+): TransactionInstruction {
+  const spec = oracle.buildVerifySpec({ outcome: winningSide, statement, proof });
+  return buildResolvePmammVaultIx(
+    resolver,
+    betVault,
+    market,
+    spec.validatorProgram,
+    spec.anchorAccounts,
+    statement,
+    spec.merkleRoot,
+    winningSide,
     spec.instructionData
   );
 }

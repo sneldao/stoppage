@@ -8,6 +8,7 @@
     "test": "mocha --config .mocharc.json"
   },
   "dependencies": {
+    "@pm-amm/sdk": "^0.2.0",
     "@solana/web3.js": "^1.98.4",
     "js-sha256": "^0.11.1",
     "tweetnacl": "^1.0.3"

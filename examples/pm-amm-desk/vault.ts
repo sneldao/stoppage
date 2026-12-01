@@ -1,0 +1,385 @@
+/**
+ * pm-amm-desk — the week's build delta as a runnable desk: a pm-AMM Bet
+ * Vault whose market can ONLY be resolved through Stoppage.
+ *
+ * The trust move is one line of config: `resolver: derivePmammResolverPda()`
+ * at vault creation. From that moment, no key on Earth can resolve the
+ * market — pm-AMM's own launch path makes the vault PDA the market
+ * authority, and the only remaining door is `resolve_bet_vault`, gated
+ * on the resolver. Ours is a program that refuses to sign until a
+ * proof verifies on-chain in the same transaction.
+ *
+ * Everything else is stock pm-AMM (their SDK, their program, live on
+ * devnet): commits seed the pot, launch turns it into AMM liquidity,
+ * winners claim. Stoppage appears exactly once — at resolution.
+ *
+ *   npx tsx examples/pm-amm-desk/vault.ts create --name "EPL: punts over 7.5" \
+ *       --stat-key 3 --op gte --threshold 7.5 --fixture-ref tsdb:401872972 \
+ *       --commit-secs 120 --market-secs 600 --min-total 20
+ *   npx tsx examples/pm-amm-desk/vault.ts commit <vaultId> --side yes --amount 12
+ *   npx tsx examples/pm-amm-desk/vault.ts commit <vaultId> --side no  --amount 8
+ *   npx tsx examples/pm-amm-desk/vault.ts launch <vaultId>
+ *   npx tsx examples/pm-amm-desk/vault.ts status <vaultId>
+ *   npx tsx examples/pm-amm-desk/vault.ts settle <vaultId> --value 9
+ *   npx tsx examples/pm-amm-desk/vault.ts finalize <vaultId>
+ *   npx tsx examples/pm-amm-desk/vault.ts claim <vaultId>
+ *
+ * The desk keypair (DESK_KEYPAIR_PATH, default ./desk-keypair.json in
+ * this folder, auto-generated and gitignored) is the payer and the
+ * attestor — same trust model as prop-desk: whoever holds this key
+ * signs the observation; the settlement program refuses to resolve
+ * the vault unless the signature verifies against the observation and
+ * the claim. Different oracles (TxLINE Merkle proofs, Pyth) plug into
+ * the same instruction; see packages/sdk attestationOracle/genericOracle.
+ *
+ * Devnet collateral: pm-AMM mock USDC (PM_AMM_DEVNET_COLLATERAL). Get
+ * it from their faucet app (FAUCET_URL env, POST { address }) or the
+ * Spark Telegram (t.me/sparkdotfun/4496). Devnet SOL: solana airdrop.
+ */
+import {
+  ComputeBudgetProgram,
+  Connection,
+  Ed25519Program,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  Transaction,
+  type TransactionInstruction,
+} from "@solana/web3.js";
+import { AnchorProvider } from "@anchor-lang/core";
+import { PmAmmClient } from "@pm-amm/sdk";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ATTESTATION_OPS,
+  ATTESTATION_VALIDATOR_PROGRAM_ID,
+  PM_AMM_DEVNET_COLLATERAL,
+  PM_AMM_PROGRAM_ID,
+  attestationOracle,
+  buildAttestationMessage,
+  buildInitializeAttestationConfigIx,
+  buildResolvePmammVaultIxFromOracle,
+  deriveAttestationConfigPda,
+  derivePmammResolverPda,
+} from "@stoppage/sdk";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const KEYPAIR_PATH = process.env.DESK_KEYPAIR_PATH ?? path.join(HERE, "desk-keypair.json");
+const REGISTRY = process.env.VAULT_REGISTRY_PATH ?? path.join(HERE, ".vault-registry.json");
+const RPC = process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+const FAUCET_URL = process.env.FAUCET_URL; // pm-AMM mock-USDC faucet (devnet)
+
+interface VaultEntry {
+  vaultId: number;
+  vaultPda: string;
+  name: string;
+  statement: string;
+  statKey: number;
+  op: number;
+  threshold: number;
+  fixtureRef: string;
+  referenceTs: number;
+  marketPda?: string;
+}
+
+function loadRegistry(): VaultEntry[] {
+  try {
+    return JSON.parse(fs.readFileSync(REGISTRY, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+function saveRegistry(entries: VaultEntry[]): void {
+  fs.mkdirSync(path.dirname(REGISTRY), { recursive: true });
+  fs.writeFileSync(REGISTRY, JSON.stringify(entries, null, 2));
+}
+
+function findEntry(vaultId: number): VaultEntry {
+  const e = loadRegistry().find((x) => x.vaultId === vaultId);
+  if (!e) throw new Error(`no vault ${vaultId} in ${REGISTRY} — create it first`);
+  return e;
+}
+
+function loadDesk(): Keypair {
+  if (!fs.existsSync(KEYPAIR_PATH)) {
+    const kp = Keypair.generate();
+    fs.writeFileSync(KEYPAIR_PATH, JSON.stringify(Array.from(kp.secretKey)));
+    console.log(`generated desk keypair ${KEYPAIR_PATH} (${kp.publicKey.toBase58()})`);
+    return kp;
+  }
+  return Keypair.fromSecretKey(new Uint8Array(JSON.parse(fs.readFileSync(KEYPAIR_PATH, "utf8"))));
+}
+
+const connection = new Connection(RPC, "confirmed");
+
+function pmAmmClient(desk: Keypair): PmAmmClient {
+  const wallet = {
+    publicKey: desk.publicKey,
+    signTransaction: async (tx: Transaction) => {
+      tx.partialSign(desk);
+      return tx;
+    },
+    signAllTransactions: async (txs: Transaction[]) => {
+      for (const tx of txs) tx.partialSign(desk);
+      return txs;
+    },
+  };
+  const provider = new AnchorProvider(connection, wallet as never, {
+    preflightCommitment: "confirmed",
+  });
+  return new PmAmmClient({
+    connection,
+    programId: new PublicKey(PM_AMM_PROGRAM_ID),
+    collateralMint: new PublicKey(PM_AMM_DEVNET_COLLATERAL),
+    provider,
+  });
+}
+
+async function sendAndConfirm(
+  payer: Keypair,
+  instructions: TransactionInstruction[],
+  label: string
+): Promise<string> {
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+  const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight });
+  tx.add(...instructions);
+  tx.sign(payer);
+  const sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+  await connection.confirmTransaction(sig, "confirmed");
+  const status = await connection.getSignatureStatuses([sig], { searchTransactionHistory: true });
+  const err = status.value[0]?.err;
+  if (err) throw new Error(`${label} failed on-chain: ${JSON.stringify(err)} (${sig})`);
+  return sig;
+}
+
+/** Pin your attestor key on the shared validator — once per desk key. */
+async function ensureConfig(desk: Keypair): Promise<void> {
+  const oracle = new PublicKey(ATTESTATION_VALIDATOR_PROGRAM_ID);
+  const [configPda] = deriveAttestationConfigPda(oracle, desk.publicKey);
+  const info = await connection.getAccountInfo(configPda);
+  if (info) {
+    const authority = new PublicKey(info.data.subarray(8, 40));
+    if (!authority.equals(desk.publicKey)) {
+      throw new Error(`config ${configPda.toBase58()} is pinned to ${authority.toBase58()}, not your key`);
+    }
+    return;
+  }
+  const sig = await sendAndConfirm(
+    desk,
+    [buildInitializeAttestationConfigIx(desk.publicKey, desk.publicKey)],
+    "initialize_config"
+  );
+  console.log(`initialized your attestation config ${configPda.toBase58()} (${sig})`);
+}
+
+async function airdropIfBroke(desk: Keypair): Promise<void> {
+  const bal = await connection.getBalance(desk.publicKey);
+  if (bal < 0.05 * LAMPORTS_PER_SOL) {
+    console.log("airdropping devnet SOL…");
+    await connection.requestAirdrop(desk.publicKey, 0.5 * LAMPORTS_PER_SOL);
+  }
+}
+
+// ── commands ─────────────────────────────────────────────────────────
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function argNum(name: string): number | undefined {
+  const v = arg(name);
+  return v === undefined ? undefined : Number(v);
+}
+
+async function cmdFaucet(desk: Keypair): Promise<void> {
+  if (!FAUCET_URL) {
+    console.log(
+      `set FAUCET_URL to the pm-AMM mock-USDC faucet (POST { address }), or ask in t.me/sparkdotfun/4496.\n` +
+        `your address: ${desk.publicKey.toBase58()} · collateral: ${PM_AMM_DEVNET_COLLATERAL}`
+    );
+    return;
+  }
+  const res = await fetch(FAUCET_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ address: desk.publicKey.toBase58() }),
+  });
+  console.log(`faucet ${res.status}: ${await res.text()}`);
+}
+
+async function main(): Promise<void> {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const desk = loadDesk();
+
+  if (!cmd || cmd === "help") {
+    console.log("usage: vault.ts faucet|create|commit|launch|status|settle|finalize|claim — see file header");
+    return;
+  }
+
+  await airdropIfBroke(desk);
+  const client = pmAmmClient(desk);
+  const resolverPda = derivePmammResolverPda()[0];
+
+  if (cmd === "faucet") return void (await cmdFaucet(desk));
+
+  if (cmd === "create") {
+    const name = arg("name");
+    const statKey = argNum("stat-key");
+    const opWord = arg("op") ?? "gte";
+    const threshold = argNum("threshold");
+    const fixtureRef = arg("fixture-ref");
+    if (!name || statKey === undefined || threshold === undefined || !fixtureRef) {
+      throw new Error("create needs --name --stat-key --op [gte|lte|eq] --threshold --fixture-ref");
+    }
+    const op = opWord === "eq" ? ATTESTATION_OPS.eq : opWord === "lte" ? ATTESTATION_OPS.lte : ATTESTATION_OPS.gte;
+    const statement = `${arg("stat") ?? "prop"}_${opWord === "gte" ? "over" : opWord === "lte" ? "under" : "equals"}:${threshold}:${fixtureRef}`;
+    const out = await client.send.createBetVault({
+      name: name.slice(0, 64),
+      commitDurationSecs: argNum("commit-secs") ?? 120,
+      marketDurationSecs: argNum("market-secs") ?? 600,
+      minTotal: argNum("min-total") ?? 20,
+      lpBps: argNum("lp-bps") ?? 5000,
+      resolver: resolverPda,
+      voidGraceSecs: argNum("void-grace-secs") ?? 3600,
+    });
+    const entry: VaultEntry = {
+      vaultId: out.vaultId,
+      vaultPda: out.betVaultPda,
+      name,
+      statement,
+      statKey,
+      op,
+      threshold,
+      fixtureRef,
+      referenceTs: Math.floor(Date.now() / 1000),
+    };
+    const entries = loadRegistry();
+    entries.push(entry);
+    saveRegistry(entries);
+    console.log(`vault ${out.vaultId} created (${out.betVaultPda})`);
+    console.log(`  resolver (Stoppage proof-gated PDA): ${resolverPda.toBase58()}`);
+    console.log(`  claim: "${statement}"`);
+    console.log(`  sig: ${out.signature}`);
+    return;
+  }
+
+  const vaultId = Number(rest[0]);
+  if (Number.isNaN(vaultId)) throw new Error(`usage: vault.ts ${cmd} <vaultId>`);
+  const entry = findEntry(vaultId);
+  const vaultPda = new PublicKey(entry.vaultPda);
+
+  if (cmd === "commit") {
+    const side = arg("side") === "no" ? "no" : "yes";
+    const amount = argNum("amount");
+    if (amount === undefined) throw new Error("commit needs --side yes|no --amount <human units>");
+    const sig = await client.send.betCommit(vaultPda, side, amount);
+    console.log(`committed ${amount} mock USDC on ${side.toUpperCase()} (${sig})`);
+    return;
+  }
+
+  if (cmd === "launch") {
+    const out = await client.send.launchBetVault(vaultPda);
+    entry.marketPda = out.marketPda;
+    saveRegistry(loadRegistry().map((x) => (x.vaultId === vaultId ? entry : x)));
+    console.log(`launched: market ${out.marketPda} (id ${out.marketId}) — ${out.signature}`);
+    console.log(`  from here, only Stoppage can resolve this market. Watch it.`);
+    return;
+  }
+
+  if (cmd === "status") {
+    const v = await client.fetchBetVault(vaultPda);
+    if (!v) throw new Error("vault account not found");
+    console.log(`vault ${vaultId} "${entry.name}"`);
+    console.log(`  resolver:  ${v.resolver}${new PublicKey(v.resolver).equals(resolverPda) ? "  (Stoppage proof-gated PDA)" : "  (!! not Stoppage)"}`);
+    console.log(`  launched: ${v.launched}${v.launched ? ` · market ${v.market}` : ""}`);
+    console.log(`  yes/no:   ${v.yesTotal.toString()} / ${v.noTotal.toString()} raw · ${v.commitCount} commits`);
+    console.log(`  resolved: ${v.winningSide === 0 ? "no" : v.winningSide === 1 ? "YES" : "NO"}${v.settled ? " · settled" : ""}`);
+    return;
+  }
+
+  if (cmd === "settle") {
+    const value = argNum("value");
+    if (value === undefined) throw new Error("settle needs --value <observed value>");
+    if (!entry.marketPda) throw new Error("vault not launched — run launch first");
+    const market = new PublicKey(entry.marketPda);
+    const v = await client.fetchBetVault(vaultPda);
+    if (!v) throw new Error("vault account not found");
+    if (v.winningSide !== 0) {
+      console.log(`already resolved: ${v.winningSide === 1 ? "YES" : "NO"}`);
+      return;
+    }
+    const holds =
+      entry.op === ATTESTATION_OPS.eq
+        ? value === entry.threshold
+        : entry.op === ATTESTATION_OPS.lte
+          ? value <= entry.threshold
+          : value >= entry.threshold;
+    const winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
+    console.log(`settling "${entry.statement}" observed=${value} → ${holds ? "YES" : "NO"} wins`);
+
+    await ensureConfig(desk);
+    const obsTs = Math.floor(Date.now() / 1000);
+    const observation = {
+      fixtureRef: Buffer.from(`prop:${entry.fixtureRef}`).subarray(0, 16),
+      statKey: entry.statKey,
+      value: BigInt(value),
+      obsTs,
+    };
+    const message = buildAttestationMessage(observation);
+    const precompileIx = Ed25519Program.createInstructionWithPrivateKey({
+      privateKey: desk.secretKey,
+      message,
+    });
+    const signature = new Uint8Array(precompileIx.data.subarray(16, 80));
+    const resolveIx = buildResolvePmammVaultIxFromOracle(
+      attestationOracle,
+      desk.publicKey,
+      vaultPda,
+      market,
+      entry.statement,
+      winningSide,
+      {
+        ...observation,
+        op: entry.op,
+        threshold: BigInt(entry.threshold),
+        referenceTs: entry.referenceTs,
+        windowSeconds: Math.max(600, obsTs - entry.referenceTs + 300),
+        authority: desk.publicKey,
+        signature,
+      }
+    );
+    const sig = await sendAndConfirm(
+      desk,
+      [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+        precompileIx,
+        resolveIx,
+      ],
+      "proof-gated resolve"
+    );
+    console.log(`resolved proof-gated — ed25519 verified, vault CPI signed by ${resolverPda.toBase58()}: ${sig}`);
+    return;
+  }
+
+  if (cmd === "finalize") {
+    const sig = await client.send.settleBetVault(vaultPda);
+    console.log(`payout pool frozen (settle_bet_vault, permissionless): ${sig}`);
+    return;
+  }
+
+  if (cmd === "claim") {
+    const sig = await client.send.claimBet(vaultPda);
+    console.log(`claimed: ${sig}`);
+    return;
+  }
+
+  console.log(`unknown command: ${cmd}`);
+}
+
+main().catch((err) => {
+  console.error(err?.message ?? err);
+  process.exit(1);
+});
