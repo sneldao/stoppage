@@ -15,6 +15,11 @@
  *
  *   npx tsx examples/pm-amm-desk/vault.ts faucet
  *   npx tsx examples/pm-amm-desk/vault.ts init-resolver   # one-time PDA marker (auto in settle)
+ *   npx tsx examples/pm-amm-desk/vault.ts faucet
+ *   npx tsx examples/pm-amm-desk/vault.ts init-resolver   # one-time PDA marker (auto in settle)
+ *   npx tsx examples/pm-amm-desk/vault.ts create-txline  # strongest artifact: a vault bound to
+ *                                                         # TxLINE's Merkle validator, on a real
+ *                                                         # finished fixture in the replay window
  *   npx tsx examples/pm-amm-desk/vault.ts create --name "EPL: punts over 7.5" \
  *       --stat-key 3 --op gte --threshold 7.5 --fixture-ref tsdb:401872972 \
  *       --commit-secs 120 --market-secs 600 --min-total 20
@@ -50,6 +55,18 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { AnchorProvider } from "@anchor-lang/core";
+import {
+  epochDayFromTimestamp,
+  fetchFixtures,
+  fetchHistoricalScores,
+  fetchStatValidation,
+  isFixtureFinished,
+  loadCredentials,
+  matchIdFromFixture,
+  normalizeProof,
+  toBytes32,
+  type Fixture,
+} from "@stoppage/txline";
 import { PmAmmClient } from "@pm-amm/sdk";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -59,6 +76,7 @@ import {
   ATTESTATION_VALIDATOR_PROGRAM_ID,
   PM_AMM_DEVNET_COLLATERAL,
   PM_AMM_PROGRAM_ID,
+  TXLINE_ORACLE_PROGRAM_IDS,
   attestationOracle,
   buildAttestationMessage,
   buildInitializeAttestationConfigIx,
@@ -66,6 +84,8 @@ import {
   buildBindPmammVaultIx,
   buildResolvePmammVaultIx,
   buildResolvePmammVaultIxFromOracle,
+  buildTxlineValidateStatData,
+  deriveDailyScoresRootsPda,
   derivePmammBindingPda,
   deriveAttestationConfigPda,
   derivePmammResolverPda,
@@ -92,6 +112,13 @@ interface VaultEntry {
   fixtureRef: string;
   referenceTs: number;
   marketPda?: string;
+  /** "attestation" (default) or "txline" (Merkle-anchored stat proof). */
+  oracle?: "attestation" | "txline";
+  /** TxLINE fields (oracle === "txline"); statKey above doubles as
+   * the TxLINE stat key (1 = total goals, 7 = corners). */
+  fixtureId?: number;
+  seq?: number;
+  network?: string;
 }
 
 function loadRegistry(): VaultEntry[] {
@@ -226,7 +253,7 @@ async function main(): Promise<void> {
   const desk = loadDesk();
 
   if (!cmd || cmd === "help") {
-    console.log("usage: vault.ts faucet|create|commit|launch|status|settle|finalize|claim — see file header");
+    console.log("usage: vault.ts faucet|create-txline|create|commit|launch|status|settle-txline|settle|finalize|claim — see file header");
     return;
   }
 
@@ -235,6 +262,8 @@ async function main(): Promise<void> {
   const resolverPda = derivePmammResolverPda()[0];
 
   if (cmd === "faucet") return void (await cmdFaucet(desk));
+
+  if (cmd === "create-txline") return void (await cmdCreateTxline(desk, client, resolverPda));
 
   if (cmd === "init-resolver") {
     const info = await connection.getAccountInfo(resolverPda);
@@ -342,6 +371,13 @@ async function main(): Promise<void> {
     console.log(`  yes/no:   ${v.yesTotal.toString()} / ${v.noTotal.toString()} raw · ${v.commitCount} commits`);
     console.log(`  resolved: ${v.winningSide === 0 ? "no" : v.winningSide === 1 ? "YES" : "NO"}${v.settled ? " · settled" : ""}`);
     return;
+  }
+
+  if (cmd === "settle-txline") {
+    const entry = loadRegistry().find((x) => x.oracle === "txline" && String(x.vaultId) === rest[0])
+      ?? (Number(rest[0]) ? findEntry(Number(rest[0])) : undefined);
+    if (!entry) throw new Error(`no txline vault ${rest[0]} in ${REGISTRY}`);
+    return void (await cmdSettleTxline(desk, entry, new PublicKey(entry.vaultPda)));
   }
 
   if (cmd === "settle") {
@@ -486,3 +522,194 @@ main().catch((err) => {
   console.error(err?.message ?? err);
   process.exit(1);
 });
+
+// ── TxLINE mode — the strongest artifact ─────────────────────────────
+//
+// A vault bound to TxLINE's Merkle validator on a real finished fixture:
+// the claim is proven by TxLINE's anchored Merkle tree (the same proof
+// the peer-vault sports markets settle on), not by an operator's key.
+// Same vault flow — create/commit/launch/resolve/claim, all stock
+// pm-AMM except resolution — different oracle, because the binding is
+// per-vault: this vault's authority pinned the TxLINE program, its
+// daily-scores roots PDA, and the exact claim.
+
+/** Find a replayable fixture (finished, historical scores, goals proof)
+ * — explicit --fixture <id>, or the first working one in the snapshot. */
+async function findTxlineFixture(): Promise<{
+  fixture: Fixture;
+  seq: number;
+  statKey: number;
+  value: number;
+  threshold: number;
+  proof: Awaited<ReturnType<typeof fetchStatValidation>>;
+  network: ReturnType<typeof loadCredentials>["network"];
+  creds: ReturnType<typeof loadCredentials>["creds"];
+}> {
+  const { network, creds } = loadCredentials();
+  const explicitId = arg("fixture") ? Number(arg("fixture")) : undefined;
+  const statKey = argNum("stat-key") ?? 1; // 1 = total goals
+  const fixtures = await fetchFixtures(network, creds);
+  const candidates = explicitId
+    ? fixtures.filter((f) => f.FixtureId === explicitId)
+    : fixtures.filter(isFixtureFinished);
+  for (const fixture of candidates) {
+    const fixtureId = fixture.FixtureId;
+    let scores;
+    try {
+      scores = await fetchHistoricalScores(network, creds, fixtureId);
+    } catch {
+      continue;
+    }
+    if (!scores || scores.length === 0) continue;
+    const last = scores[scores.length - 1];
+    const seq = last.Seq ?? (last as { seq?: number }).seq ?? scores.length;
+    try {
+      const proof = await fetchStatValidation(network, creds, fixtureId, seq, statKey);
+      const value = Number(proof.statToProve.value);
+      // Integer goal line: the market settles YES iff value > threshold,
+      // so threshold = value - 1 makes the (real) final score settle YES.
+      return { fixture, seq, statKey, value, threshold: value - 1, proof, network, creds };
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(
+    "no replayable fixture with a working goals proof in the window — pass --fixture <id> or retry later"
+  );
+}
+
+async function cmdCreateTxline(desk: Keypair, client: PmAmmClient, resolverPda: PublicKey): Promise<void> {
+  const found = await findTxlineFixture();
+  const { fixture, seq, statKey, value, threshold, network } = found;
+  const fixtureId = fixture.FixtureId;
+  const txlineProgramId = new PublicKey(TXLINE_ORACLE_PROGRAM_IDS[network === "mainnet" ? "mainnet" : "devnet"]);
+  const epochDay = epochDayFromTimestamp(found.proof.summary.updateStats.minTimestamp);
+  const [rootsPda] = deriveDailyScoresRootsPda(txlineProgramId, epochDay);
+  const statement = `total_goals_over:${threshold}:${fixtureId}`;
+  const name = `${fixture.Participant1 ?? "Home"} vs ${fixture.Participant2 ?? "Away"}: goals over ${threshold}`;
+
+  console.log(`fixture ${fixtureId} (${fixture.Competition ?? "?"}) — final ${statKey === 1 ? "goals" : `stat ${statKey}`} = ${value}`);
+  console.log(`  Merkle root anchored in TxLINE's daily-scores tree (epoch_day=${epochDay})`);
+
+  const out = await client.send.createBetVault({
+    name: name.slice(0, 64),
+    commitDurationSecs: argNum("commit-secs") ?? 60,
+    marketDurationSecs: argNum("market-secs") ?? 450,
+    minTotal: argNum("min-total") ?? 20,
+    lpBps: argNum("lp-bps") ?? 5000,
+    resolver: resolverPda,
+    voidGraceSecs: argNum("void-grace-secs") ?? 3600,
+  });
+  const entry: VaultEntry = {
+    vaultId: out.vaultId,
+    vaultPda: out.betVaultPda,
+    name,
+    statement,
+    statKey,
+    op: 0, // gte — matches the on-chain GreaterThan predicate
+    threshold,
+    scale: 1,
+    fixtureRef: String(fixtureId),
+    referenceTs: Math.floor(Date.now() / 1000),
+    oracle: "txline",
+    fixtureId,
+    seq,
+    network,
+  };
+  const entries = loadRegistry();
+  entries.push(entry);
+  saveRegistry(entries);
+  console.log(`vault ${out.vaultId} created (${out.betVaultPda})`);
+  console.log(`  resolver (Stoppage proof-gated PDA): ${resolverPda.toBase58()}`);
+  console.log(`  claim: "${statement}"`);
+  // Pin the verifier: the TxLINE Merkle validator, its anchored-roots
+  // PDA for this epoch day, and the exact claim. Immutable from here.
+  const bindSig = await sendAndConfirm(
+    desk,
+    [buildBindPmammVaultIx(desk.publicKey, new PublicKey(out.betVaultPda), statement, txlineProgramId, [rootsPda])],
+    "bind TxLINE verifier"
+  );
+  console.log(`  verifier pinned (TxLINE program ${txlineProgramId.toBase58().slice(0, 8)}…, roots PDA ${rootsPda.toBase58().slice(0, 8)}…): ${bindSig}`);
+  console.log(`  sig: ${out.signature}`);
+  console.log(`next: commit <id> --side yes|no --amount N → launch <id> → settle-txline <id>`);
+}
+
+async function cmdSettleTxline(
+  desk: Keypair,
+  entry: VaultEntry,
+  vaultPda: PublicKey
+): Promise<void> {
+  if (!entry.marketPda) throw new Error("vault not launched — run launch first");
+  const [bindingPda] = derivePmammBindingPda(vaultPda);
+  if (!(await connection.getAccountInfo(bindingPda))) {
+    throw new Error("no verifier binding for this vault — create-txline writes it");
+  }
+  const { network, creds } = loadCredentials();
+  const proof = await fetchStatValidation(network, creds, entry.fixtureId!, entry.seq!, entry.statKey ?? 1);
+  const value = Number(proof.statToProve.value);
+  const holds = value > entry.threshold;
+  const winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
+  console.log(`settling "${entry.statement}" — TxLINE-anchored final value ${value} → ${holds ? "YES" : "NO"} wins`);
+
+  const eventStatRoot = toBytes32(proof.eventStatRoot);
+  const subTreeRoot = toBytes32(proof.summary.eventStatsSubTreeRoot);
+  const mapNodes = (nodes: ReturnType<typeof normalizeProof>) =>
+    nodes.map((n) => ({ hash: n.hash, isRightSibling: n.isRightSibling }));
+  const txlineProgramId = new PublicKey(
+    TXLINE_ORACLE_PROGRAM_IDS[network === "mainnet" ? "mainnet" : "devnet"]
+  );
+  const epochDay = epochDayFromTimestamp(proof.summary.updateStats.minTimestamp);
+  const [rootsPda] = deriveDailyScoresRootsPda(txlineProgramId, epochDay);
+  const txlineIxData = buildTxlineValidateStatData({
+    ts: proof.summary.updateStats.minTimestamp,
+    fixtureSummary: {
+      fixtureId: proof.summary.fixtureId,
+      updateStats: {
+        updateCount: proof.summary.updateStats.updateCount,
+        minTimestamp: proof.summary.updateStats.minTimestamp,
+        maxTimestamp: proof.summary.updateStats.maxTimestamp,
+      },
+      eventsSubTreeRoot: subTreeRoot,
+    },
+    fixtureProof: mapNodes(normalizeProof(proof.subTreeProof)),
+    mainTreeProof: mapNodes(normalizeProof(proof.mainTreeProof)),
+    // GreaterThan — "over" claims
+    predicate: { threshold: entry.threshold, comparison: 0 },
+    statA: {
+      statToProve: {
+        key: proof.statToProve.key,
+        value: proof.statToProve.value,
+        period: proof.statToProve.period ?? 0,
+      },
+      eventStatRoot,
+      statProof: mapNodes(normalizeProof(proof.statProof)),
+    },
+    statB: null,
+    op: null,
+  });
+
+  const resolveIx = buildResolvePmammVaultIx(
+    desk.publicKey,
+    vaultPda,
+    new PublicKey(entry.marketPda),
+    txlineProgramId,
+    [rootsPda],
+    entry.statement,
+    eventStatRoot,
+    winningSide,
+    txlineIxData
+  );
+  const sig = await sendAndConfirm(
+    desk,
+    [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      resolveIx,
+    ],
+    "proof-gated resolve (TxLINE Merkle proof)"
+  );
+  console.log(
+    `resolved proof-gated — TxLINE Merkle proof verified on-chain (${proof.statProof.length} stat nodes + ` +
+      `${proof.subTreeProof.length} subtree + ${proof.mainTreeProof.length} main), vault CPI signed by ` +
+      `${derivePmammResolverPda()[0].toBase58()}: ${sig}`
+  );
+}
