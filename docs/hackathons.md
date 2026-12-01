@@ -482,10 +482,25 @@ Two integration seams exist; the **Bet Vault v2 path is the chosen one**
   resolver PDA as `resolver` and **no one can resolve that market
   except our program, which signs only after a proof verifies**.
   Creation stays fully operator-side (their SDK, no Stoppage code in
-  it); commit/launch/claim are permissionless; our program grows one
-  instruction, `resolve_pmamm_vault` (proof-verify CPI → signed
-  `resolve_bet_vault` CPI, atomic). Void-fallback (resolver never
-  resolves) exists as their safety valve if we disappear.
+  it); commit/launch/claim are permissionless; our program grows two
+  instructions, `resolve_pmamm_vault` (proof-verify CPI → signed
+  `resolve_bet_vault` CPI, atomic) and — added 2026-12-01 after an
+  outside review found the unbound-verifier hole — `bind_pmamm_vault`.
+  Void-fallback (resolver never resolves) exists as their safety
+  valve if we disappear.
+- ***The verifier binding (security fix, 2026-12-01):***
+  `resolve_pmamm_vault`'s oracle-agnostic contract (validator supplied
+  by the caller) was unsafe here — a pm-AMM vault carries no oracle
+  field, so nothing bound the verifier to the vault (the market
+  program binds its oracle at creation and cross-checks at settle;
+  that half was never recreated). Fix: the vault authority pins, once
+  and immutably, ONE validator program, up to four readonly anchor
+  accounts (closing the own-config exploit), and the exact claim
+  statement (closing the different-question exploit); the resolve
+  instruction checks all three against the binding before the proof
+  CPI. Both exploits are now landed, reverted txs:
+  foreign verifier `ValidatorNotBound` (`4buk3Fa8…`),
+  proof-vs-claim contradiction `ProofOutcomeMismatch` (`5Qmiq22u…`).
 - *Binary-market path (fallback/expansion):* `initialize_market` sets
   `market.authority` = creating signer; our program CPIs it with a
   resolver PDA as that signer. More moving parts (PDA pays rent,

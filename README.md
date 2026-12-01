@@ -58,13 +58,25 @@ produced the on-chain price.
   `MarketResolved` event. A failed proof reverts the entire transaction.
   `settle_from_proof` is permissionless but accepts only the canonical
   receipt PDA. No authority-only settlement path exists.
+- **Proof-gated resolution for live protocols** — the settlement program
+  is now a resolver inside pm-AMM (the open-source MIT implementation
+  of Paradigm's pm-AMM, live on Solana): a Bet Vault whose `resolver`
+  is the Stoppage PDA cannot be resolved by any key — pm-AMM itself
+  makes the vault PDA the market authority — and the vault authority
+  pins the verifier at creation with an immutable on-chain binding
+  (validator program, its accounts, the exact claim). Only a verified
+  proof from the pinned verifier resolves the market, in the same
+  transaction. Runnable desk: [examples/pm-amm-desk](./examples/pm-amm-desk);
+  in-app surface: `/pmamm`.
 - **Session-key betting** — delegate once, bet during the match with no
   popup per stake. The session key actually signs (not decorative
   delegation); `signWithSessionKey` uses the local keypair, full stop.
 - **Protocol, not sportsbook** — peer-funded vaults; no house book, no
   odds-setting. Odds are derived from vault balances.
-- **Proof-first UI** — every resolution shows the Merkle proof, the CPI
-  return data, and the Explorer link. Matchkeeper quotes are
+- **Proof-first UI** — every resolution shows the decoded receipt, the
+  validator verdict, and the Explorer link — including the landed
+  failure transactions (a foreign verifier, or a proof that
+  contradicts the claim, reverts on-chain). Matchkeeper quotes are
   reproducible in-browser.
 - **Operator-facing** — the settlement program + SDK are designed as
   infrastructure that other betting protocols, futarchy platforms, or
