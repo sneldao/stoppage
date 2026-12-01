@@ -38,6 +38,7 @@
     }
   },
   "devDependencies": {
+    "mocha": "^10.8.2",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   }
