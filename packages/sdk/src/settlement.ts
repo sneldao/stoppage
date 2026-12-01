@@ -493,9 +493,10 @@ export function buildResolvePmammVaultIx(
     { pubkey: derivePmammResolverPda()[0], isSigner: false, isWritable: false },
     { pubkey: betVault, isSigner: false, isWritable: true },
     { pubkey: market, isSigner: false, isWritable: true },
-    // pm_amm_program sits between market and resolution in the Rust
+    // pm_amm_program sits between market and binding in the Rust
     // accounts struct — Anchor matches accounts positionally.
     { pubkey: new PublicKey(PM_AMM_PROGRAM_ID), isSigner: false, isWritable: false },
+    { pubkey: derivePmammBindingPda(betVault)[0], isSigner: false, isWritable: false },
     { pubkey: deriveResolutionPda(market)[0], isSigner: false, isWritable: true },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     // remaining_accounts: validator program first, then its readonly accounts
@@ -533,5 +534,66 @@ export function buildInitPmammResolverIx(payer: PublicKey): TransactionInstructi
       { pubkey: resolverPda, isSigner: false, isWritable: true },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
+  });
+}
+
+// ── pm-AMM vault binding (the verifier pin) ─────────────────────────
+//
+// resolve_pmamm_vault is oracle-agnostic exactly like resolve_market,
+// but unlike the market program a pm-AMM vault carries no oracle field
+// — so the binding is the missing half of the contract: the vault
+// authority pins, once and immutably, WHICH validator program (and
+// which anchor accounts it reads) may ever verify a proof for their
+// vault, and the exact claim statement. The resolve instruction fails
+// any caller-supplied validator, anchors, or statement that don't
+// match the binding — a fake program returning [1] or a self-signed
+// observation against an attacker's own config PDA cannot resolve
+// someone else's vault.
+
+/** Binding PDA seeds: ["pmamm_bind", vault]. */
+export function derivePmammBindingPda(vault: PublicKey): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("pmamm_bind"), vault.toBuffer()],
+    new PublicKey(SETTLEMENT_PROGRAM_ID)
+  );
+}
+
+/**
+ * Build bind_pmamm_vault: the vault authority pins the vault's
+ * verifier, its readonly anchor accounts, and the claim statement.
+ * One-time and immutable on-chain (init only); a mis-bind means a new
+ * vault.
+ */
+export function buildBindPmammVaultIx(
+  authority: PublicKey,
+  vault: PublicKey,
+  statement: string,
+  validatorProgram: PublicKey,
+  anchorAccounts: PublicKey[]
+): TransactionInstruction {
+  // sha256("global:bind_pmamm_vault")[0..8]
+  const discriminator = Buffer.from([117, 84, 128, 72, 243, 70, 127, 103]);
+
+  const statementBuf = Buffer.from(statement, "utf8");
+  const data = Buffer.concat([
+    discriminator,
+    encodeU32(statementBuf.length),
+    statementBuf, // String
+    validatorProgram.toBuffer(), // Pubkey
+    encodeU32(anchorAccounts.length), // Vec<Pubkey>
+    Buffer.concat(anchorAccounts.map((a) => a.toBuffer())),
+  ]);
+
+  const keys = [
+    { pubkey: authority, isSigner: true, isWritable: true },
+    { pubkey: vault, isSigner: false, isWritable: false },
+    { pubkey: derivePmammBindingPda(vault)[0], isSigner: false, isWritable: true },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+  ];
+
+  return new TransactionInstruction({
+    programId: new PublicKey(SETTLEMENT_PROGRAM_ID),
+    data,
+    keys,
   });
 }

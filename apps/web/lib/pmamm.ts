@@ -21,13 +21,18 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import {
   PM_AMM_DEVNET_COLLATERAL,
   PM_AMM_PROGRAM_ID,
+  SETTLEMENT_PROGRAM_ID,
   derivePmammResolverPda,
 } from "@stoppage/sdk";
 
 /** The demo vault desk's vaults (create/commit/launch/settle via
- * examples/pm-amm-desk/vault.ts with the Stoppage resolver pinned). */
+ * examples/pm-amm-desk/vault.ts with the Stoppage resolver AND
+ * verifier pinned). The first e2e vault (197132333095470) predates the
+ * verifier-binding fix and is deliberately not listed — it was resolved
+ * by the unbound instruction and doesn't represent the shipped
+ * mechanism. */
 const DEMO_VAULT_IDS: bigint[] = [
-  197132333095470n, // "Stoppage e2e v2: punts over 7.5" — proof-gated resolve landed 2026-12-01
+  262160250825507n, // "Punts over 7.5 — bound verifier v2" — operator-attested, proof-gated
 ];
 
 export function demoVaultIds(): bigint[] {
@@ -54,6 +59,8 @@ export interface PmammVaultRow {
   winningSide: 0 | 1 | 2; // 0 = unresolved, 1 = YES, 2 = NO (pm-AMM encoding)
   settled: boolean;
   marketEndTs: number;
+  /** The vault authority's immutable verifier pin, written at creation. */
+  binding: PmammVaultBinding | null;
 }
 
 /** Minimal BetVault reader — raw borsh offsets from pm-AMM's state.rs,
@@ -151,6 +158,7 @@ export async function fetchPmammVaults(
     const info = await conn.getAccountInfo(pda);
     if (!info) continue;
     const v = parseBetVault(info.data);
+    const bindingInfo = await conn.getAccountInfo(derivePmammBindingPdaLocal(pda));
     rows.push({
       vaultId: id.toString(),
       vaultPda: pda.toBase58(),
@@ -165,6 +173,7 @@ export async function fetchPmammVaults(
       winningSide: v.winningSide as 0 | 1 | 2,
       settled: v.settled,
       marketEndTs: v.marketEndTs,
+      binding: bindingInfo ? parsePmammBinding(bindingInfo.data) : null,
     });
   }
   return rows;
@@ -172,3 +181,40 @@ export async function fetchPmammVaults(
 
 /** The collateral the demo vaults run on (pm-AMM devnet mock USDC). */
 export const PMAMM_COLLATERAL = PM_AMM_DEVNET_COLLATERAL;
+
+/** Derive the settlement program's vault binding PDA:
+ * seeds ["pmamm_bind", vault]. */
+export function derivePmammBindingPdaLocal(vault: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("pmamm_bind"), vault.toBuffer()],
+    new PublicKey(SETTLEMENT_PROGRAM_ID)
+  )[0];
+}
+
+export interface PmammVaultBinding {
+  vault: string;
+  authority: string;
+  /** The only validator program that may verify a proof for the vault. */
+  validatorProgram: string;
+  /** The exact claim statement the vault asks (the receipt must match). */
+  statement: string;
+  createdAt: number;
+}
+
+/** PmammBinding layout (Anchor 8-byte discriminator, then fields):
+ * vault(32) authority(32) validator_program(32) anchor_count(1)
+ * anchor_accounts(32*4) statement(128) created_at(8) bump(1). */
+export function parsePmammBinding(data: Buffer): PmammVaultBinding {
+  let o = 8;
+  const vault = new PublicKey(data.subarray(o, o + 32)).toBase58(); o += 32;
+  const authority = new PublicKey(data.subarray(o, o + 32)).toBase58(); o += 32;
+  const validatorProgram = new PublicKey(data.subarray(o, o + 32)).toBase58(); o += 32;
+  o += 1 + 32 * 4; // anchor_count + fixed anchor slots
+  const statement = data
+    .subarray(o, o + 128)
+    .toString("utf8")
+    .replace(/\0+$/, "");
+  o += 128;
+  const createdAt = Number(data.readBigInt64LE(o));
+  return { vault, authority, validatorProgram, statement, createdAt };
+}

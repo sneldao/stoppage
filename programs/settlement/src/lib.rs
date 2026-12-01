@@ -192,6 +192,90 @@ pub mod settlement {
         Ok(())
     }
 
+    /// Pin the verifier for a pm-AMM Bet Vault: the vault authority
+    /// registers, once and immutably, which validator program (and which
+    /// of its anchor accounts) may ever verify a proof for this vault,
+    /// and the exact claim statement the vault asks.
+    ///
+    /// Without this binding, resolve_pmamm_vault's oracle-agnostic
+    /// contract — validator supplied by the caller, exactly like the
+    /// peer-vault resolve_market — is unsafe HERE, because unlike the
+    /// market program (which binds its oracle at creation and
+    /// cross-checks it at settle), a pm-AMM vault carries no oracle
+    /// field. The binding restores the missing half of the contract:
+    /// the caller still supplies the validator, but it must be the one
+    /// the vault's own authority pinned, and the proof must answer the
+    /// exact question the vault asked. A fake program returning [1],
+    /// or a self-signed observation against an attacker's own config
+    /// PDA, both fail the binding check.
+    ///
+    /// Permissioning: only the pm-AMM vault's `authority` (the operator
+    /// who created it) may bind. Immutability: `init` only — a binding
+    /// cannot be rewritten; a mis-bind means a new vault. Bettors can
+    /// read the binding before they commit: it names the verifier, its
+    /// anchor accounts, and the claim.
+    pub fn bind_pmamm_vault(
+        ctx: Context<BindPmammVault>,
+        statement: String,
+        validator_program: Pubkey,
+        anchor_accounts: Vec<Pubkey>,
+    ) -> Result<()> {
+        require!(
+            !statement.is_empty() && statement.len() <= PMAMM_STATEMENT_LEN,
+            SettlementError::InvalidStatement
+        );
+        require!(
+            anchor_accounts.len() <= PMAMM_ANCHOR_SLOTS,
+            SettlementError::TooManyAnchorAccounts
+        );
+
+        // Verify the vault belongs to the pm-AMM program and read its
+        // authority from the BetVault layout (8-byte Anchor
+        // discriminator, then authority: Pubkey).
+        let vault_info = ctx.accounts.bet_vault.to_account_info();
+        require!(
+            vault_info.owner == &PM_AMM_PROGRAM_ID,
+            SettlementError::InvalidMarketOwner
+        );
+        let data = vault_info.try_borrow_data()?;
+        require!(data.len() >= 8 + 32, SettlementError::InvalidMarketOwner);
+        let vault_authority =
+            Pubkey::try_from(&data[8..40]).map_err(|_| SettlementError::InvalidMarketOwner)?;
+        require_keys_eq!(
+            ctx.accounts.authority.key(),
+            vault_authority,
+            SettlementError::VaultAuthorityMismatch
+        );
+
+        let clock = Clock::get()?;
+        let binding = &mut ctx.accounts.binding;
+        binding.vault = ctx.accounts.bet_vault.key();
+        binding.authority = vault_authority;
+        binding.validator_program = validator_program;
+        binding.anchor_count = anchor_accounts.len() as u8;
+        let mut anchors = [Pubkey::default(); PMAMM_ANCHOR_SLOTS];
+        for (slot, acc) in anchor_accounts.into_iter().enumerate() {
+            anchors[slot] = acc;
+        }
+        binding.anchor_accounts = anchors;
+        let mut stmt = [0u8; PMAMM_STATEMENT_LEN];
+        let src = statement.as_bytes();
+        stmt[..src.len()].copy_from_slice(src);
+        binding.statement = stmt;
+        binding.created_at = clock.unix_timestamp;
+        binding.bump = ctx.bumps.binding;
+
+        emit!(PmammVaultBound {
+            vault: binding.vault,
+            authority: binding.authority,
+            validator_program,
+            statement: statement.clone(),
+            created_at: clock.unix_timestamp,
+        });
+
+        Ok(())
+    }
+
     /// Resolve a pm-AMM bet-vault market: verify the proof on-chain, then
     /// — and only then — sign the vault's `resolve_bet_vault` CPI with
     /// the `pmamm_resolver` PDA.
@@ -204,19 +288,24 @@ pub mod settlement {
     ///   3. `launch_bet_vault` creates the AMM market with the vault PDA
     ///      as `market.authority` — no key can call `resolve_market` on it.
     ///   4. THIS instruction is the market's only resolution door. The
-    ///      proof CPI runs first; if the validator rejects the proof the
-    ///      whole transaction reverts and the market stays open. Only on
-    ///      a verified proof does the PDA sign `resolve_bet_vault`.
+    ///      vault authority first pins the verifier with bind_pmamm_vault;
+    ///      the proof CPI runs against THAT validator (caller-supplied
+    ///      accounts that don't match the binding fail before the CPI),
+    ///      and the proof must answer the bound statement. If the
+    ///      validator rejects the proof the whole transaction reverts and
+    ///      the market stays open. Only on a verified proof does the PDA
+    ///      sign `resolve_bet_vault`.
     ///
     /// pm-AMM enforces the rest inside the CPI: `vault.resolver` must be
     /// the signing PDA, `market` must be the vault's launched market, it
     /// must not be resolved, and the close time must have passed.
     ///
     /// Permissionless: any keeper can submit the proof. The proof is the
-    /// authority — the resolver PDA adds no human, multisig, or admin.
-    /// The receipt is the same `Resolution` shape as peer-vault markets,
-    /// so the receipts board and Verifiable Resolution UI render pm-AMM
-    /// resolutions unchanged.
+    /// authority — the resolver PDA adds no human, multisig, or admin,
+    /// and the binding ensures no one can choose their own verifier for
+    /// someone else's vault. The receipt is the same `Resolution` shape
+    /// as peer-vault markets, so the receipts board and Verifiable
+    /// Resolution UI render pm-AMM resolutions unchanged.
     pub fn resolve_pmamm_vault(
         ctx: Context<ResolvePmammVault>,
         statement: String,
@@ -225,6 +314,29 @@ pub mod settlement {
         validator_ix_data: Vec<u8>,
     ) -> Result<()> {
         require!(winning_side <= 1, SettlementError::InvalidOutcome);
+
+        // The binding is the oracle contract's missing half: the vault
+        // authority pinned WHICH verifier may check proofs for this
+        // vault, WHICH anchor accounts it reads, and WHAT claim the
+        // vault asks. A caller-supplied validator that isn't the bound
+        // one — a fake program returning [1], or the real attestation
+        // validator against an attacker's own config PDA — fails here.
+        let binding = &ctx.accounts.binding;
+        require!(
+            binding.vault == ctx.accounts.bet_vault.key(),
+            SettlementError::BindingVaultMismatch
+        );
+        let mut bound_stmt = [0u8; PMAMM_STATEMENT_LEN];
+        let src = statement.as_bytes();
+        require!(
+            !src.is_empty() && src.len() <= PMAMM_STATEMENT_LEN,
+            SettlementError::InvalidStatement
+        );
+        bound_stmt[..src.len()].copy_from_slice(src);
+        require!(
+            bound_stmt == binding.statement,
+            SettlementError::StatementMismatch
+        );
 
         // The validator program is the first remaining account; the rest
         // are the readonly accounts it reads (the anchored root carrier(s)).
@@ -235,9 +347,31 @@ pub mod settlement {
         );
         let validator_info = remaining[0].clone();
         let validator_program = validator_info.key();
+        require_keys_eq!(
+            validator_program,
+            binding.validator_program,
+            SettlementError::ValidatorNotBound
+        );
         let anchor_infos = &remaining[1..];
+        require!(
+            anchor_infos.len() >= binding.anchor_count as usize,
+            SettlementError::AnchorAccountsNotBound
+        );
+        for (i, bound) in binding
+            .anchor_accounts
+            .iter()
+            .take(binding.anchor_count as usize)
+            .enumerate()
+        {
+            require_keys_eq!(
+                anchor_infos[i].key(),
+                *bound,
+                SettlementError::AnchorAccountsNotBound
+            );
+        }
 
-        // 1) Proof-verify CPI — identical contract to resolve_market.
+        // 1) Proof-verify CPI — identical contract to resolve_market,
+        //    now against the bound verifier.
         let metas = anchor_infos
             .iter()
             .map(|a| AccountMeta::new_readonly(a.key(), false))
@@ -378,6 +512,30 @@ pub struct InitPmammResolver<'info> {
 }
 
 #[derive(Accounts)]
+pub struct BindPmammVault<'info> {
+    /// The pm-AMM vault's authority — the operator who created the vault
+    /// and pinned our resolver. Only they may choose which verifier
+    /// their vault trusts.
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    /// The pm-AMM BetVault. Owner-checked against PM_AMM_PROGRAM_ID and
+    /// the authority field parsed from its data in the handler.
+    /// CHECK: owner-checked in the handler; never mutated here.
+    pub bet_vault: UncheckedAccount<'info>,
+    /// The one-time, immutable binding: vault → verifier + anchors +
+    /// claim statement. `init` only — it can never be rewritten.
+    #[account(
+        init,
+        payer = authority,
+        space = PmammBinding::SPACE,
+        seeds = [b"pmamm_bind", bet_vault.key().as_ref()],
+        bump,
+    )]
+    pub binding: Account<'info, PmammBinding>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
 pub struct ResolvePmammVault<'info> {
     /// Permissionless keeper — anyone can submit the proof. The proof is
     /// the authority, not the caller.
@@ -411,6 +569,14 @@ pub struct ResolvePmammVault<'info> {
     /// in-program-built resolve_bet_vault payload.
     #[account(address = PM_AMM_PROGRAM_ID)]
     pub pm_amm_program: UncheckedAccount<'info>,
+    /// The vault authority's one-time binding of vault → verifier +
+    /// anchor accounts + claim statement. Its absence (or a mismatch
+    /// with the caller-supplied validator/statement) fails resolution.
+    #[account(
+        seeds = [b"pmamm_bind", bet_vault.key().as_ref()],
+        bump,
+    )]
+    pub binding: Account<'info, PmammBinding>,
     #[account(
         init,
         payer = resolver,
@@ -457,6 +623,39 @@ impl PmammResolver {
     pub const SPACE: usize = 8 + 8 + 1;
 }
 
+/// Max claim-statement length stored in a vault binding.
+const PMAMM_STATEMENT_LEN: usize = 128;
+/// Max pinned anchor accounts per vault binding.
+const PMAMM_ANCHOR_SLOTS: usize = 4;
+
+/// A pm-AMM vault's verifier pin, written once by the vault authority
+/// at create time and never rewritable. This is the half of the
+/// oracle-agnostic contract the vault flow was missing: the caller
+/// still supplies the validator at resolve time, but it must be this
+/// one, reading these accounts, answering this question. Bettors can
+/// read it before committing; auditors can read it forever after.
+#[account]
+pub struct PmammBinding {
+    pub vault: Pubkey,
+    /// The pm-AMM BetVault authority who pinned the verifier.
+    pub authority: Pubkey,
+    /// The only validator program whose proof may resolve the vault.
+    pub validator_program: Pubkey,
+    /// How many of `anchor_accounts` are pinned (the validator's
+    /// readonly inputs — e.g. the desk's attestation config PDA).
+    pub anchor_count: u8,
+    pub anchor_accounts: [Pubkey; PMAMM_ANCHOR_SLOTS],
+    /// The exact claim statement the vault asks, zero-padded to
+    /// PMAMM_STATEMENT_LEN. A receipt cannot claim a different question.
+    pub statement: [u8; PMAMM_STATEMENT_LEN],
+    pub created_at: i64,
+    pub bump: u8,
+}
+
+impl PmammBinding {
+    pub const SPACE: usize = 8 + 32 + 32 + 32 + 1 + 32 * PMAMM_ANCHOR_SLOTS + PMAMM_STATEMENT_LEN + 8 + 1;
+}
+
 // ── Events ──────────────────────────────────────────────────────────
 
 /// The proof-carrying resolution event. This is what the Verifiable
@@ -487,6 +686,20 @@ pub struct MarketResolved {
     pub validated_on_chain: bool,
 }
 
+#[event]
+pub struct PmammVaultBound {
+    /// The vault whose verifier was pinned.
+    pub vault: Pubkey,
+    /// The vault authority who pinned it.
+    pub authority: Pubkey,
+    /// The only validator program that may ever verify a proof for it.
+    pub validator_program: Pubkey,
+    /// The exact claim statement the vault asks.
+    pub statement: String,
+    /// Pin timestamp.
+    pub created_at: i64,
+}
+
 // ── Errors ──────────────────────────────────────────────────────────
 
 #[error_code]
@@ -506,4 +719,18 @@ pub enum SettlementError {
     InvalidMarketOwner,
     #[msg("No validator program supplied in remaining accounts")]
     MissingValidatorProgram,
+    #[msg("Vault binding does not match this vault")]
+    BindingVaultMismatch,
+    #[msg("The vault's bound verifier is not this validator program")]
+    ValidatorNotBound,
+    #[msg("Validator anchor accounts do not match the vault's binding")]
+    AnchorAccountsNotBound,
+    #[msg("Statement does not match the vault's bound claim")]
+    StatementMismatch,
+    #[msg("Statement must be 1-128 bytes")]
+    InvalidStatement,
+    #[msg("A vault binding pins at most 4 anchor accounts")]
+    TooManyAnchorAccounts,
+    #[msg("Only the pm-AMM vault authority may bind a verifier")]
+    VaultAuthorityMismatch,
 }

@@ -8,6 +8,113 @@
   },
   "instructions": [
     {
+      "name": "bind_pmamm_vault",
+      "docs": [
+        "Pin the verifier for a pm-AMM Bet Vault: the vault authority",
+        "registers, once and immutably, which validator program (and which",
+        "of its anchor accounts) may ever verify a proof for this vault,",
+        "and the exact claim statement the vault asks.",
+        "",
+        "Without this binding, resolve_pmamm_vault's oracle-agnostic",
+        "contract — validator supplied by the caller, exactly like the",
+        "peer-vault resolve_market — is unsafe HERE, because unlike the",
+        "market program (which binds its oracle at creation and",
+        "cross-checks it at settle), a pm-AMM vault carries no oracle",
+        "field. The binding restores the missing half of the contract:",
+        "the caller still supplies the validator, but it must be the one",
+        "the vault's own authority pinned, and the proof must answer the",
+        "exact question the vault asked. A fake program returning [1],",
+        "or a self-signed observation against an attacker's own config",
+        "PDA, both fail the binding check.",
+        "",
+        "Permissioning: only the pm-AMM vault's `authority` (the operator",
+        "who created it) may bind. Immutability: `init` only — a binding",
+        "cannot be rewritten; a mis-bind means a new vault. Bettors can",
+        "read the binding before they commit: it names the verifier, its",
+        "anchor accounts, and the claim."
+      ],
+      "discriminator": [
+        117,
+        84,
+        128,
+        72,
+        243,
+        70,
+        127,
+        103
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "docs": [
+            "The pm-AMM vault's authority — the operator who created the vault",
+            "and pinned our resolver. Only they may choose which verifier",
+            "their vault trusts."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "bet_vault",
+          "docs": [
+            "The pm-AMM BetVault. Owner-checked against PM_AMM_PROGRAM_ID and",
+            "the authority field parsed from its data in the handler."
+          ]
+        },
+        {
+          "name": "binding",
+          "docs": [
+            "The one-time, immutable binding: vault → verifier + anchors +",
+            "claim statement. `init` only — it can never be rewritten."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  109,
+                  97,
+                  109,
+                  109,
+                  95,
+                  98,
+                  105,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bet_vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "statement",
+          "type": "string"
+        },
+        {
+          "name": "validator_program",
+          "type": "pubkey"
+        },
+        {
+          "name": "anchor_accounts",
+          "type": {
+            "vec": "pubkey"
+          }
+        }
+      ]
+    },
+    {
       "name": "init_pmamm_resolver",
       "docs": [
         "Initialize the `pmamm_resolver` PDA as a rent-exempt on-chain",
@@ -201,19 +308,24 @@
         "3. `launch_bet_vault` creates the AMM market with the vault PDA",
         "as `market.authority` — no key can call `resolve_market` on it.",
         "4. THIS instruction is the market's only resolution door. The",
-        "proof CPI runs first; if the validator rejects the proof the",
-        "whole transaction reverts and the market stays open. Only on",
-        "a verified proof does the PDA sign `resolve_bet_vault`.",
+        "vault authority first pins the verifier with bind_pmamm_vault;",
+        "the proof CPI runs against THAT validator (caller-supplied",
+        "accounts that don't match the binding fail before the CPI),",
+        "and the proof must answer the bound statement. If the",
+        "validator rejects the proof the whole transaction reverts and",
+        "the market stays open. Only on a verified proof does the PDA",
+        "sign `resolve_bet_vault`.",
         "",
         "pm-AMM enforces the rest inside the CPI: `vault.resolver` must be",
         "the signing PDA, `market` must be the vault's launched market, it",
         "must not be resolved, and the close time must have passed.",
         "",
         "Permissionless: any keeper can submit the proof. The proof is the",
-        "authority — the resolver PDA adds no human, multisig, or admin.",
-        "The receipt is the same `Resolution` shape as peer-vault markets,",
-        "so the receipts board and Verifiable Resolution UI render pm-AMM",
-        "resolutions unchanged."
+        "authority — the resolver PDA adds no human, multisig, or admin,",
+        "and the binding ensures no one can choose their own verifier for",
+        "someone else's vault. The receipt is the same `Resolution` shape",
+        "as peer-vault markets, so the receipts board and Verifiable",
+        "Resolution UI render pm-AMM resolutions unchanged."
       ],
       "discriminator": [
         1,
@@ -298,6 +410,37 @@
           "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
         },
         {
+          "name": "binding",
+          "docs": [
+            "The vault authority's one-time binding of vault → verifier +",
+            "anchor accounts + claim statement. Its absence (or a mismatch",
+            "with the caller-supplied validator/statement) fails resolution."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  109,
+                  97,
+                  109,
+                  109,
+                  95,
+                  98,
+                  105,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bet_vault"
+              }
+            ]
+          }
+        },
+        {
           "name": "resolution",
           "writable": true,
           "pda": {
@@ -356,6 +499,19 @@
   ],
   "accounts": [
     {
+      "name": "PmammBinding",
+      "discriminator": [
+        240,
+        94,
+        40,
+        122,
+        76,
+        218,
+        133,
+        96
+      ]
+    },
+    {
       "name": "PmammResolver",
       "discriminator": [
         121,
@@ -395,6 +551,19 @@
         199,
         202
       ]
+    },
+    {
+      "name": "PmammVaultBound",
+      "discriminator": [
+        219,
+        149,
+        108,
+        58,
+        216,
+        136,
+        56,
+        140
+      ]
     }
   ],
   "errors": [
@@ -427,6 +596,41 @@
       "code": 6005,
       "name": "MissingValidatorProgram",
       "msg": "No validator program supplied in remaining accounts"
+    },
+    {
+      "code": 6006,
+      "name": "BindingVaultMismatch",
+      "msg": "Vault binding does not match this vault"
+    },
+    {
+      "code": 6007,
+      "name": "ValidatorNotBound",
+      "msg": "The vault's bound verifier is not this validator program"
+    },
+    {
+      "code": 6008,
+      "name": "AnchorAccountsNotBound",
+      "msg": "Validator anchor accounts do not match the vault's binding"
+    },
+    {
+      "code": 6009,
+      "name": "StatementMismatch",
+      "msg": "Statement does not match the vault's bound claim"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidStatement",
+      "msg": "Statement must be 1-128 bytes"
+    },
+    {
+      "code": 6011,
+      "name": "TooManyAnchorAccounts",
+      "msg": "A vault binding pins at most 4 anchor accounts"
+    },
+    {
+      "code": 6012,
+      "name": "VaultAuthorityMismatch",
+      "msg": "Only the pm-AMM vault authority may bind a verifier"
     }
   ],
   "types": [
@@ -523,6 +727,78 @@
       }
     },
     {
+      "name": "PmammBinding",
+      "docs": [
+        "A pm-AMM vault's verifier pin, written once by the vault authority",
+        "at create time and never rewritable. This is the half of the",
+        "oracle-agnostic contract the vault flow was missing: the caller",
+        "still supplies the validator at resolve time, but it must be this",
+        "one, reading these accounts, answering this question. Bettors can",
+        "read it before committing; auditors can read it forever after."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "authority",
+            "docs": [
+              "The pm-AMM BetVault authority who pinned the verifier."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_program",
+            "docs": [
+              "The only validator program whose proof may resolve the vault."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "anchor_count",
+            "docs": [
+              "How many of `anchor_accounts` are pinned (the validator's",
+              "readonly inputs — e.g. the desk's attestation config PDA)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "anchor_accounts",
+            "type": {
+              "array": [
+                "pubkey",
+                4
+              ]
+            }
+          },
+          {
+            "name": "statement",
+            "docs": [
+              "The exact claim statement the vault asks, zero-padded to",
+              "PMAMM_STATEMENT_LEN. A receipt cannot claim a different question."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                128
+              ]
+            }
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "PmammResolver",
       "docs": [
         "The resolver PDA's on-chain marker. Holds nothing but its birth date",
@@ -538,6 +814,49 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PmammVaultBound",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "docs": [
+              "The vault whose verifier was pinned."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "authority",
+            "docs": [
+              "The vault authority who pinned it."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_program",
+            "docs": [
+              "The only validator program that may ever verify a proof for it."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "statement",
+            "docs": [
+              "The exact claim statement the vault asks."
+            ],
+            "type": "string"
+          },
+          {
+            "name": "created_at",
+            "docs": [
+              "Pin timestamp."
+            ],
+            "type": "i64"
           }
         ]
       }

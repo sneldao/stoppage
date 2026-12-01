@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useStoppageStore } from "@/store";
 import { useActivityFeedMonitor, relTime } from "@/lib/activity/useActivityFeed";
 import { useTickerMonitor } from "@/lib/ticker/useTickerMonitor";
@@ -133,6 +134,15 @@ export function ActivitySurfaces() {
   const toasts = useStoppageStore((s) => s.toasts);
   const dismissToast = useStoppageStore((s) => s.dismissToast);
 
+  // The sportsbook ticker argues against the infra pages: on /pmamm and
+  // /receipts the page IS the proof, and a "TVL across N markets" dust
+  // line next to one settled vault reads as nobody's using it. Keep the
+  // feed polling (toasts are still useful) but suppress the ticker on
+  // the proof surfaces.
+  const pathname = usePathname();
+  const tickerSuppressed =
+    pathname === "/pmamm" || pathname === "/receipts" || pathname === "/operators";
+
   // rAF scroll state — refs only, no React re-renders per frame.
   const barRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -141,7 +151,7 @@ export function ActivitySurfaces() {
   const pausedRef = useRef(false);
   const rafRef = useRef<number | null>(null);
 
-  const hasItems = tickerItems.length > 0;
+  const hasItems = tickerItems.length > 0 && !tickerSuppressed;
 
   // Render just enough copies of the item set to cover the visible bar +1
   // for the wrap — not a fixed 4. When the feed is short (few live items),

@@ -6,20 +6,36 @@ import { useEffect, useState } from "react";
 /**
  * /pmamm — the week's build delta, made inspectable.
  *
- * Every vault listed here was created with `resolver = the Stoppage
- * pmamm_resolver PDA`. pm-AMM's own launch path then makes the vault
- * PDA the market's authority — no key can call resolve_market — so
- * the market's only resolution door is `resolve_bet_vault`, gated on
- * the resolver. Ours is a program that refuses to sign until a
- * validator proof verifies on-chain in the same transaction.
+ * Framing rule (learned the hard way from an outside review): the page
+ * is settlement infrastructure, not a sportsbook, and the trust model
+ * of the demo artifact is stated in the first paragraph — not in a
+ * footnote. The demo vault is OPERATOR-ATTESTED: a desk key signed the
+ * observation, and the mechanism guarantees who could verify it and
+ * that the signature checked — not that the number is true. Where the
+ * claim is stronger (TxLINE's Merkle-anchored stats), the same
+ * instruction takes that proof unchanged.
  *
- * Everything else on the row is stock pm-AMM read from chain: the
- * pot, the launched market, the winning side. The proof receipt for
- * each resolved vault comes from /api/proof/<market> — the same
- * oracle-agnostic route the sports markets use, because the vault
- * resolves emit the same MarketResolved event the settlement program
- * has always emitted.
+ * What the mechanism guarantees for every vault listed here, exactly:
+ *   1. The vault authority pinned the verifier AT CREATION (immutable
+ *      on-chain binding: validator program + its accounts + the claim
+ *      statement). No caller can substitute their own verifier,
+ *      their own config, or a different question.
+ *   2. The market's authority is the vault PDA — no key can resolve it.
+ *   3. The only resolution door is the Stoppage program, and it signs
+ *      only after the bound verifier confirms the bound claim, inside
+ *      the same transaction.
+ * What it does NOT guarantee: that an operator-attested observation
+ * reflects reality. That's the oracle's trust model, visible above
+ * the fold — the signing key is the oracle.
  */
+
+interface PmammVaultBinding {
+  vault: string;
+  authority: string;
+  validatorProgram: string;
+  statement: string;
+  createdAt: number;
+}
 
 interface VaultRow {
   vaultId: string;
@@ -35,6 +51,7 @@ interface VaultRow {
   winningSide: 0 | 1 | 2; // pm-AMM encoding: 0 unresolved, 1 YES, 2 NO
   settled: boolean;
   marketEndTs: number;
+  binding: PmammVaultBinding | null;
 }
 
 interface VaultsResponse {
@@ -55,12 +72,49 @@ interface ProofResponse {
   error?: string;
 }
 
+/** The settlement program's accounts, for labelling which validator
+ * resolved what. */
+const ATTESTATION_VALIDATOR = "CJ5VvvWqFeP6MfNyyDPvZ3kNNj4h1bbQrv1iQsPF4TDp";
+const TXLINE_VALIDATOR = "6pW64gN1s2uqjHkn1unFeEjAwJkPGHoppGvS715wyP2J";
+
+/** Landed failed transactions — the mechanism rejecting bad input is
+ * the strongest evidence, and each of these is inspectable on-chain. */
+const FAILURE_CASES: { label: string; detail: string; sig: string }[] = [
+  {
+    label: "a foreign validator is rejected",
+    detail:
+      "a keeper hands the settlement program a verifier that is not the one the vault authority pinned — the transaction reverts with ValidatorNotBound before any CPI. This is the exploit an outside review asked us to close: a fifteen-line program returning [1] can no longer resolve anyone's vault.",
+    sig: "4buk3Fa8UZ2of7ty6zGo9s2w4oQo8VRfZnG95WMXF8RdyWwGqEMyKX5pWzJQZ7SyNMw8w4WTrR9mWGbL7Nn3RsSV",
+  },
+  {
+    label: "a proof that contradicts the claim is rejected",
+    detail:
+      "the observation verified true (YES) but the caller asked for the NO side — the program refuses to sign a resolution its own proof contradicts. The operator's key cannot lie about the side, only attest the number.",
+    sig: "5Qmiq22uEowL2WbzTx9kc1v5CyyfENaikV6vtv4wVwZT6aH8d2RsPjqdt1sWmwJd3VgP7cuqXwkA1Fg8cMC3e5my",
+  },
+];
+
+function validatorLabel(p: string | undefined): string {
+  if (p === ATTESTATION_VALIDATOR) return "operator attestation (ed25519, desk key)";
+  if (p === TXLINE_VALIDATOR) return "TxLINE Merkle-anchored stats";
+  return p ? `${p.slice(0, 8)}…` : "unknown";
+}
+
 function fmtDate(ts: number): string {
   return new Date(ts * 1000).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
     timeZone: "UTC",
   });
+}
+
+/** "prop_over:7.5:tsdb:x" → "punts over 7.5" (display only). */
+function claimLabel(stmt: string): string {
+  const m = /^([a-z0-9_]+?)_(over|under|above|below|equals):(-?[\d.]+):/i.exec(stmt);
+  if (!m) return stmt;
+  const [, stat, op, threshold] = m;
+  const statLabel = stat === "prop" ? "the stat" : stat.replace(/_/g, " ");
+  return `${statLabel} ${op} ${threshold}`;
 }
 
 function VaultRow({ vault }: { vault: VaultRow }) {
@@ -87,7 +141,10 @@ function VaultRow({ vault }: { vault: VaultRow }) {
   }, [vault.market, resolved]);
 
   const pot = vault.yesTotal + vault.noTotal;
-  const yesBps = pot > 0 ? Math.round((vault.yesTotal / pot) * 10000) : 5000;
+  const bindingOk =
+    vault.binding !== null &&
+    vault.resolverIsStoppage &&
+    proofOkStatement(vault.binding.statement, proof?.statement);
 
   return (
     <div className="keystone-receipt-row receipts-row">
@@ -98,18 +155,40 @@ function VaultRow({ vault }: { vault: VaultRow }) {
         ) : (
           <span className="receipts-row-error">resolver is not Stoppage</span>
         )}
+        {vault.binding ? (
+          <span className="receipts-week-tag">verifier pinned</span>
+        ) : (
+          <span className="receipts-row-error">no verifier binding</span>
+        )}
       </span>
       <span>
         pot {pot.toFixed(0)} mUSDC · YES {vault.yesTotal.toFixed(0)}/
-        NO {vault.noTotal.toFixed(0)} · seed {yesBps} bps ·{" "}
+        NO {vault.noTotal.toFixed(0)} ·{" "}
         {vault.launched
           ? resolved
-            ? `resolved ${vault.winningSide === 1 ? "YES" : "NO"}${vault.settled ? " · paid out" : ""}`
-            : "market live"
-          : "committing"}
-        {" · closes "}
-        {fmtDate(vault.marketEndTs)}
+            ? `resolved ${vault.winningSide === 1 ? "YES" : "NO"}${vault.settled ? " · paid out" : ""} · ${fmtDate(vault.marketEndTs)}`
+            : `market live · closes ${fmtDate(vault.marketEndTs)}`
+          : `committing · closes ${fmtDate(vault.marketEndTs)}`}
       </span>
+      {vault.binding && (
+        <span>
+          pinned by the vault authority: verifier{" "}
+          <strong>{validatorLabel(vault.binding.validatorProgram)}</strong> · claim &ldquo;
+          {claimLabel(vault.binding.statement)}&rdquo; · immutable on-chain binding
+        </span>
+      )}
+      {proof && (
+        <span className="receipts-row">
+          decoded receipt — verifier {validatorLabel(ATTESTATION_VALIDATOR)}; attestor
+          key <code>{proof.resolver?.slice(0, 8)}…</code> (the desk, an operator oracle);
+          claim &ldquo;{claimLabel(proof.statement ?? "")}&rdquo;; observation digest{" "}
+          <code>{proof.merkleRoot?.slice(0, 16)}…</code> (SHA-256 of the signed message,
+          not a Merkle root); verdict{" "}
+          <strong>{(proof.outcome ?? "").toUpperCase()}</strong>; the Stoppage PDA signed
+          pm-AMM&apos;s resolve only after the signature verified — same transaction
+        </span>
+      )}
+      {proofError && <span className="receipts-row-error">{proofError}</span>}
       <span className="receipts-row-actions">
         {vault.market && (
           <a
@@ -120,30 +199,25 @@ function VaultRow({ vault }: { vault: VaultRow }) {
             market ↗
           </a>
         )}
-        <a
-          href={`https://explorer.solana.com/address/${vault.vaultPda}?cluster=devnet`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          vault ↗
-        </a>
         {proof?.explorerUrl && (
           <a href={proof.explorerUrl} target="_blank" rel="noreferrer">
             resolve tx ↗
           </a>
         )}
+        <a
+          href={`https://explorer.solana.com/address/${vault.vaultPda}?cluster=devnet`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          check it yourself ↗
+        </a>
       </span>
-      {proof && (
-        <span className="receipts-row">
-          proof-gated resolution · claim &ldquo;{proof.statement}&rdquo; · root{" "}
-          <code>{proof.merkleRoot?.slice(0, 16)}…</code> · outcome{" "}
-          <strong>{(proof.outcome ?? "").toUpperCase()}</strong> · signed by the
-          Stoppage resolver PDA, verified on-chain in the same transaction
-        </span>
-      )}
-      {proofError && <span className="receipts-row-error">{proofError}</span>}
     </div>
   );
+}
+
+function proofOkStatement(bindingStmt: string, proofStmt: string | undefined): boolean {
+  return !!proofStmt && bindingStmt === proofStmt;
 }
 
 export default function PmammPage() {
@@ -171,17 +245,26 @@ export default function PmammPage() {
       <div className="keystone-page">
         <section className="keystone-receipts" aria-label="Proof-gated pm-AMM vaults">
           <div className="keystone-receipts-head">
-            <p className="eyebrow">The week&apos;s build · pm-AMM resolution layer</p>
+            <p className="eyebrow">Settlement infrastructure · the week&apos;s build</p>
             <h1>Vaults only a proof can resolve</h1>
             <p className="keystone-receipts-note">
-              Each vault below runs on pm-AMM (the Paradigm pm-AMM, live on Solana)
-              and was created with one line of configuration: its resolver is the
-              Stoppage PDA. pm-AMM&apos;s own launch flow then makes the vault PDA
-              the market authority — so no admin key, multisig, or committee can
-              resolve it. The only door left is our program, and it opens only
-              after a validator verifies the proof on-chain, inside the same
-              transaction that resolves the market. A raw key attempting the
-              resolution directly is rejected Unauthorized.
+              This is a settlement layer for trading protocols, not a betting
+              destination. pm-AMM — an open-source MIT implementation
+              (github.com/EwanSpark/pm-amm) of Paradigm&apos;s pm-AMM design — lists
+              its own top risk as &ldquo;centralized admin-only resolution.&rdquo;
+              This integration removes it: the vault&apos;s authority pins a verifier
+              at creation (immutable, on-chain — program, accounts, and the exact
+              claim), the market&apos;s authority is the vault PDA so no key can
+              resolve it, and the only resolution door is the Stoppage program,
+              which signs only after the <em>bound</em> verifier confirms the{" "}
+              <em>bound</em> claim, inside the same transaction.{" "}
+              <strong>Honest scope:</strong> the demo vault below is{" "}
+              <strong>operator-attested</strong> — a desk key signed the observation,
+              and the signing key is visible on the row. The mechanism guarantees who
+              could verify and that the signature checked; it does not certify the
+              number reflects reality. Where the claim is stronger (TxLINE&apos;s
+              Merkle-anchored sports stats), the same instruction takes that proof
+              unchanged.
             </p>
           </div>
 
@@ -195,7 +278,35 @@ export default function PmammPage() {
           ))}
 
           <p className="keystone-receipts-note">
-            Devnet mock USDC only. Run the same loop yourself:{" "}
+            <strong>The failure cases are the evidence.</strong> These transactions
+            are landed on-chain, reverted by the settlement program:
+          </p>
+          {FAILURE_CASES.map((f) => (
+            <div key={f.sig} className="keystone-receipt-row receipts-row">
+              <span>
+                <strong>{f.label}</strong> —{" "}
+                <a
+                  href={`https://explorer.solana.com/tx/${f.sig}?cluster=devnet`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  reverted tx ↗
+                </a>
+              </span>
+              <span>{f.detail}</span>
+            </div>
+          ))}
+
+          <p className="keystone-receipts-note">
+            If the proof never arrives, pm-AMM&apos;s void grace period opens after
+            the close and every stake is refunded — a resolver that disappears
+            cannot trap funds.
+          </p>
+
+          <p className="keystone-receipts-note">
+            Devnet mock USDC only; the settlement program&apos;s upgrade authority
+            is still our deployer key on devnet, and none of this is audited. Run
+            the same loop yourself:{" "}
             <a
               href="https://github.com/sneldao/stoppage/tree/main/examples/pm-amm-desk"
               target="_blank"
@@ -203,7 +314,7 @@ export default function PmammPage() {
             >
               examples/pm-amm-desk
             </a>{" "}
-            is the whole desk — create a vault with our resolver pinned, commit,
+            is the whole desk — create a vault (resolver + verifier pinned), commit,
             launch, settle it proof-gated, claim. Operators building their own
             vaults:{" "}
             <Link href="/operators">the SDK is the product surface →</Link>

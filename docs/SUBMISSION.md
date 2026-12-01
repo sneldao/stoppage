@@ -126,42 +126,71 @@ verifies the proof on-chain in the same transaction.
 
 **Mechanism (no pm-AMM code changes; MIT program live on devnet +
 mainnet):** the operator creates the vault via the pm-AMM SDK with
-`resolver = pmamm_resolver PDA`. pm-AMM's `launch_bet_vault` then
-makes the vault PDA the market's `authority` — their own comment: "no
-key can sign resolve_market for that market." The market's only
-remaining resolution door is `resolve_bet_vault`, gated on the
-resolver. New settlement-program instruction `resolve_pmamm_vault`:
-proof-verify CPI into the bound validator (same oracle-agnostic
-contract as `resolve_market`), then — only on a verified proof — the
-PDA signs the `resolve_bet_vault` CPI. Failed proof ⇒ the whole
-transaction reverts. Commits, swaps, LP, and claims stay permissionless
-stock pm-AMM.
+`resolver = pmamm_resolver PDA`, and — new this revision — pins the
+verifier with `bind_pmamm_vault`: an immutable on-chain binding of the
+vault to ONE validator program, its readonly anchor accounts, and the
+exact claim statement, written once by the vault authority. pm-AMM's
+`launch_bet_vault` then makes the vault PDA the market's `authority`
+(no key can call `resolve_market`). The market's only resolution door
+is `resolve_bet_vault`, gated on the resolver. The settlement
+program's `resolve_pmamm_vault` checks the caller-supplied validator
+and statement against the binding BEFORE the proof CPI — a foreign
+program returning true, or a self-signed observation against an
+attacker's own config PDA, fails `ValidatorNotBound` /
+`AnchorAccountsNotBound` — and only on a verified proof does the PDA
+sign `resolve_bet_vault`. Failed proof: the whole transaction
+reverts. Commits, swaps, LP, and claims stay permissionless stock
+pm-AMM.
 
-**Verified on devnet (vault `197132333095470`, market
-`FkXJrbcmHwYWD6bhsskcYTn1Wxa13JuySs1n9Cye5PjA`):**
+**Verified on devnet (vault `262160250825507`, market
+`5vmBJYfojX5TNfUYfuCWoC7Lu7HwK1jSfKBpbg5xrSas`):**
 
-- Vault created with resolver = Stoppage PDA `35Pay49vkpUsxGr7asXMkVsK1cDuNbaNyQJghWssHYwi`:
-  `5mqYeUV3BZAQ4Yzb2n8WCAEzH4VUhfU7L1oBdqG79qZg85xcWT8KYnPuNHvbsXFPoLt1vMLWHduEwGuKknbdB9PR`
+- Vault created + verifier pinned by the vault authority (immutable
+  binding: attestation validator + desk config + claim
+  `prop_over:7.5:tsdb:pmamm-bound-v2`):
+  `54GfLb6khoEExjZorEafMTVK5NK3Dt8k9m37cXbF17mHeL2xx3XtLDQDAztYer8W9H3YoFDVHiTWVowZavoGbsQ9` (create),
+  `363X9JahPEo7eMFSr1ZFYkpA7hc5JUYoE611at8JJSreKuP5hmLEsxgja6dknwTYCAEvYYyXGZjA46qjpGw3hnZE` (bind)
 - 12 mUSDC committed YES, 8 NO; launched via stock pm-AMM:
-  `5FyhWsEZTnreF35ccXhLLwwJenR9dHEd8mVSJTk5LurymxRnZbw8L9WKV3aHNH7pfz2XCHxn72uS3rNVh6nN2CfE`
-- **Negative test:** a raw key calling `resolve_bet_vault` directly is
-  rejected by pm-AMM — `custom program error: 0x1778` (Unauthorized).
-- **Proof-gated resolve (atomic tx):** validator log
-  `validate_attestation stat_key=3 value=90 op=0 threshold=75 -> true`,
-  then the PDA signed the vault CPI:
-  `5vwmpQyNUBFBJyUHGk3CMPWBoUWi8yXbL2Mt8uF8ozsvE9nURigKwVzwDtRYqdQ8CZX676RUjxxsYFGqWJQ2PeF1`
+  `5AHAKfZM7hrLa4CNTjC9E74nPZtWRydgWmCFXPDSRLqvX8ut4XWdeMWVKzYy52s7G9ZCSAkKH2c7nbrt14ApZ5d7`
+- **Failure case 1 — foreign verifier rejected:** a keeper supplies a
+  validator that is not the one the vault authority pinned; the
+  transaction lands and reverts `ValidatorNotBound` before any CPI:
+  `4buk3Fa8UZ2of7ty6zGo9s2w4oQo8VRfZnG95WMXF8RdyWwGqEMyKX5pWzJQZ7SyNMw8w4WTrR9mWGbL7Nn3RsSV`
+- **Failure case 2 — proof contradiction rejected:** the observation
+  verifies YES but the caller requests the NO side; the program
+  refuses to sign a resolution its own proof contradicts — landed,
+  reverted `ProofOutcomeMismatch`:
+  `5Qmiq22uEowL2WbzTx9kc1v5CyyfENaikV6vtv4wVwZT6aH8d2RsPjqdt1sWmwJd3VgP7cuqXwkA1Fg8cMC3e5my`
+- **Proof-gated resolve (atomic):** the bound attestation validator
+  verified the desk-signed observation on-chain, then the PDA signed
+  the vault CPI:
+  `3FGyzh2eNk8rhDZxEV5azvWJU3QoeAUsoizSaWeyabPkUigQCnpyRyhzsn2NHrMtXvHPJFxDscRexvuCpuefDWcg`
 - Permissionless `settle_bet_vault` + winner's claim paid:
-  `3KkWvqYP3rW7pzUeGZWKp2TEsuBWZCdC6SrmiL2qfmp9A5JPRNiJp7iFqV1rCyp8FxFwKqQMn4e16omYzBRHAod1`,
-  `3cXAoCxiJ5DQpovso8aBMNuePyMksjQXBvLXEfR7pGpcWKw6NfRVX6Q1Jo1ThuwGFR5DHdNu1bjnfK7XGGtqj2hZ`
+  `5uxGk4cMXXYba5PgYh7XAB2R2LT68AUfg57GzzFqpWijKph1Mgb9ZDic1Vog89Qq8rWAvdBgcXzVYnoVRfXTVw69`,
+  `3p3Uoc4Bdy7fgLQzBAwaeLY4eAemBtiAPdktGCU2G4n5AXd82upjd3fL4zCK4XLT9P9NCf3b8brABCRtqFxe1X8H`
+
+**Honest scope, stated up front:** the demo vault is operator-attested
+— a desk key signs the observation, and the mechanism guarantees who
+could verify and that the signature checked, not that the number
+reflects reality (the in-app `/pmamm` page says exactly this above the
+fold). The same instruction takes a TxLINE Merkle-anchored stat proof
+unchanged where the claim is stronger. The settlement program's
+upgrade authority is still our devnet deployer key; none of this is
+audited. If the proof never arrives, pm-AMM's void grace refunds every
+stake. The earlier e2e vault (`197132333095470`) was resolved by the
+pre-binding instruction and is superseded by this revision.
 
 **Runnable:** `examples/pm-amm-desk/vault.ts` is the whole desk —
-create (resolver pinned) → commit → launch → settle proof-gated →
-finalize → claim, against the live pm-AMM program. In-app surface:
-`/pmamm` reads the vaults from chain and renders each resolution's
-proof receipt through the same oracle-agnostic proof route the sports
-markets use. Bounty fit: the pm-AMM is the market engine itself (the
-pot is the liquidity; uniform-LVR curve from the paper), Stoppage is
-its resolution layer — the piece their docs flag as the missing one.
+create (resolver + verifier pinned) → commit → launch → settle
+proof-gated → finalize → claim, against the live pm-AMM program, with
+testing hooks (`--claim-side`, `--with-validator`) that reproduce the
+failure cases above. In-app surface: `/pmamm` reads the vaults and
+their bindings from chain, renders each resolution's decoded receipt
+through the same oracle-agnostic proof route the sports markets use,
+and links both landed failure transactions. Bounty fit: the pm-AMM is
+the market engine itself (the pot is the liquidity; the uniform-LVR
+curve from the Paradigm paper), Stoppage is its resolution layer —
+the piece their docs flag as the missing one.
 
 ## Interface Progress
 

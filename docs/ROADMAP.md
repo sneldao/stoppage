@@ -226,6 +226,62 @@ proof panel on the receipts board), the ≤3 min demo video
 hackathons.solana.com submission itself (edits allowed until Dec 8
 4pm ET — submit early, keep editing).
 
+## Outside review → verifier-binding fix + honest /pmamm (2026-12-01, night)
+
+The first user feedback round caught a real hole. **resolve_pmamm_vault
+took its verifier from remaining_accounts with nothing binding it to
+the vault** — the market program binds its oracle at creation and
+cross-checks at settle, but a pm-AMM vault has no oracle field, so
+that half of the contract was never recreated. Two exploits: (a) a
+trivial program returning [1] as return data; (b) the attestation
+validator against an attacker's own permissionless config. First
+caller after close would decide the outcome permanently. The review
+also called the /pmamm copy overclaiming vs ATTESTATION-ORACLE.md's
+own honest scope note, and the sports-ticker/TVL shell arguing
+against the infra pitch.
+
+**Fix shipped (commits same session): `bind_pmamm_vault`.** The vault
+authority pins, once and immutably (init-only PDA
+["pmamm_bind", vault]), ONE validator program, up to four readonly
+anchor accounts (e.g. the desk's attestation config), and the exact
+claim statement. resolve_pmamm_vault checks validator + anchors +
+statement against the binding BEFORE the proof CPI — both exploits
+fail `ValidatorNotBound` / `AnchorAccountsNotBound` / statement
+mismatch. Bettors can read the pin before committing.
+
+**Re-ran the full e2e on the bound program, vault
+`262160250825507` (market `5vmBJYfojX5TNfUYfuCWoC7Lu7HwK1jSfKBpbg5xrSas`):**
+create+bind (`54GfLb6k…`, `363X9Jah…`), commits 12/8, launch
+(`5AHAKfZM…`), then the failure cases as landed reverted txs —
+foreign verifier `ValidatorNotBound`
+(`4buk3Fa8UZ2of7ty6zGo9s2w4oQo8VRfZnG95WMXF8RdyWwGqEMyKX5pWzJQZ7SyNMw8w4WTrR9mWGbL7Nn3RsSV`),
+proof-contradiction `ProofOutcomeMismatch`
+(`5Qmiq22uEowL2WbzTx9kc1v5CyyfENaikV6vtv4wVwZT6aH8d2RsPjqdt1sWmwJd3VgP7cuqXwkA1Fg8cMC3e5my`)
+— then the valid proof-gated resolve (`3FGyzh2e…`), finalize
+(`5uxGk4cM…`), claim (`3p3Uoc4B…`); status `resolved YES · settled`.
+The pre-binding vault `197132333095470` is superseded and delisted
+from /pmamm.
+
+**/pmamm honesty pass:** first paragraph is settlement-layer framing
+with the demo vault's trust model up front (operator-attested, signing
+key visible, "guarantees who could verify and that the signature
+checked — not that the number reflects reality"); EwanSpark MIT
+implementation attribution; decoded on-page receipt (verifier,
+attestor, claim, digest labeled SHA-256-of-the-signed-message, not a
+Merkle root); both failure-case txs linked; resolved vaults show
+resolved, not a close date; ticker suppressed on /pmamm, /receipts,
+/operators; upgrade-authority + unaudited limits stated. Desk
+settle gained `--claim-side` / `--with-validator` hooks so the
+failure cases are reproducible one-liners.
+
+**Reviewer points still open (decide before the video):** lead the
+demo with a TxLINE Merkle-anchored vault (real fixture, real proof)
+instead of an operator-attested one — the vault desk takes the same
+instruction unchanged; upgrade authority hardening (multisig) is
+post-hackathon; "would you bet here" framing retired in favor of
+"settlement layer + what it enables" (also recorded in
+PITCH-PERPS-PM.md).
+
 ## Colosseum Copilot landscape research (2026-10-07)
 
 First actual use of the Copilot evidence API for this repo — the §4

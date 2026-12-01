@@ -45,6 +45,7 @@ import {
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
@@ -62,7 +63,10 @@ import {
   buildAttestationMessage,
   buildInitializeAttestationConfigIx,
   buildInitPmammResolverIx,
+  buildBindPmammVaultIx,
+  buildResolvePmammVaultIx,
   buildResolvePmammVaultIxFromOracle,
+  derivePmammBindingPda,
   deriveAttestationConfigPda,
   derivePmammResolverPda,
 } from "@stoppage/sdk";
@@ -284,6 +288,24 @@ async function main(): Promise<void> {
     console.log(`vault ${out.vaultId} created (${out.betVaultPda})`);
     console.log(`  resolver (Stoppage proof-gated PDA): ${resolverPda.toBase58()}`);
     console.log(`  claim: "${statement}"`);
+    // Pin the verifier: only the desk's attestation config (and the
+    // bound validator) can ever verify a proof for this vault — immutable.
+    const oracle = new PublicKey(ATTESTATION_VALIDATOR_PROGRAM_ID);
+    const [configPda] = deriveAttestationConfigPda(oracle, desk.publicKey);
+    const bindSig = await sendAndConfirm(
+      desk,
+      [
+        buildBindPmammVaultIx(
+          desk.publicKey,
+          new PublicKey(out.betVaultPda),
+          statement,
+          oracle,
+          [configPda, SYSVAR_INSTRUCTIONS_PUBKEY]
+        ),
+      ],
+      "bind verifier"
+    );
+    console.log(`  verifier pinned (attestation config ${configPda.toBase58()}): ${bindSig}`);
     console.log(`  sig: ${out.signature}`);
     return;
   }
@@ -326,6 +348,13 @@ async function main(): Promise<void> {
     const value = argNum("value");
     if (value === undefined) throw new Error("settle needs --value <observed value>");
     if (!entry.marketPda) throw new Error("vault not launched — run launch first");
+    const [bindingPda] = derivePmammBindingPda(vaultPda);
+    if (!(await connection.getAccountInfo(bindingPda))) {
+      throw new Error(
+        `no verifier binding for this vault — the vault authority must pin one ` +
+        `(the create command does this automatically for new vaults)`
+      );
+    }
     const market = new PublicKey(entry.marketPda);
     const v = await client.fetchBetVault(vaultPda);
     if (!v) throw new Error("vault account not found");
@@ -343,7 +372,17 @@ async function main(): Promise<void> {
         : entry.op === ATTESTATION_OPS.lte
           ? scaledValue <= entry.threshold
           : scaledValue >= entry.threshold;
-    const winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
+    let winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
+    const forcedSide = arg("claim-side");
+    if (forcedSide === "yes" || forcedSide === "no") {
+      winningSide = forcedSide === "yes" ? 0 : 1;
+      console.log(
+        `  [testing hook] --claim-side ${forcedSide}: the proof says ${holds ? "YES" : "NO"} — ` +
+        (winningSide === (holds ? 0 : 1)
+          ? "matches, proceeding normally"
+          : "CONTRADICTS the proof, expecting the settlement program to revert")
+      );
+    }
     console.log(`settling "${entry.statement}" observed=${value} (scaled ${scaledValue}) → ${holds ? "YES" : "NO"} wins`);
 
     await ensureConfig(desk);
@@ -370,7 +409,35 @@ async function main(): Promise<void> {
       message,
     });
     const signature = new Uint8Array(precompileIx.data.subarray(16, 80));
-    const resolveIx = buildResolvePmammVaultIxFromOracle(
+    const foreignValidator = arg("with-validator")
+      ? new PublicKey(arg("with-validator")!)
+      : undefined;
+    const spec = attestationOracle.buildVerifySpec({
+      outcome: winningSide,
+      statement: entry.statement,
+      proof: {
+        ...observation,
+        op: entry.op,
+        threshold: BigInt(entry.threshold),
+        referenceTs: entry.referenceTs,
+        windowSeconds: Math.max(600, obsTs - entry.referenceTs + 300),
+        authority: desk.publicKey,
+        signature,
+      },
+    });
+    const resolveIx = foreignValidator
+      ? buildResolvePmammVaultIx(
+          desk.publicKey,
+          vaultPda,
+          market,
+          foreignValidator,
+          spec.anchorAccounts,
+          entry.statement,
+          spec.merkleRoot,
+          winningSide,
+          spec.instructionData
+        )
+      : buildResolvePmammVaultIxFromOracle(
       attestationOracle,
       desk.publicKey,
       vaultPda,
