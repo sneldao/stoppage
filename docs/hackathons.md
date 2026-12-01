@@ -420,6 +420,112 @@ Misrepresentation = disqualification.
 3. **Pitch + demo videos, GTM write-up, prior-work disclosure.**
    Working skeleton + assets checklist: docs/PITCH-WORLDSFAIR.md.
 
+## 5. Solana Foundation — Perps and Prediction Markets (Dec 1–8, 2026)
+
+### Overview
+
+Solana Foundation's own hackathon platform
+(hackathons.solana.com/hackathons/perps-and-prediction-markets) — the
+second self-serve event after Stocklana (604 submissions, $126K). **One
+week to build; submissions close Tuesday Dec 8, 2026, 4:00pm ET
+(21:00 UTC); judging through Dec 15.** $51K total: $50K main track
+awarded by the Solana Foundation and judged by **World, Phoenix,
+Solflare** (1st $9,900 → 6th $7,100), plus a $1K "Best use of the
+pm-AMM by PREDICT" bounty (prize is a $1K investment + Backable raise
+support up to $25K, funded by the $PREDICT treasury via futarchy
+proposal #002). ~1,080 registered and 9 submissions when checked Dec 1.
+
+### How it's judged
+
+One question: **"could this be a real product that people will
+actually use?"** — real user and problem, working end-to-end demo, a
+reason it belongs on Solana, quality of execution. Existing projects
+are explicitly welcome ("add a feature to a project you already have"),
+**but judges score what was built during the hackathon window** — the
+submission must make clear what's new. Open-source components are fine
+if disclosed.
+
+**Window rule:** judged on work built Dec 1–8 only. Everything in this
+repo through Oct 23 predates the window and must be disclosed as the
+open-source foundation the week's work builds on (same disclosure
+posture as §4: TxODDS/Superteam Jul, KeeperHub Aug, AnsemHack Sept,
+World's Fair draft Oct).
+
+The brief names our wedge twice: "Prediction markets: new market
+designs, AMMs and market makers, **resolution and oracles**, tools for
+creating markets" and "Infrastructure: price feeds, data and analytics,
+risk dashboards, **settlement**."
+
+### The build delta (decided 2026-12-01): the pm-AMM resolution layer
+
+Stoppage becomes the **proof-gated resolver for pm-AMM outcome-token
+markets**. pm-AMM (github.com/EwanSpark/pm-amm, MIT, live on devnet +
+mainnet, program `GV1FM…N16y`, TS SDK `@pm-amm/sdk` 0.2.0) is the
+Paradigm pm-AMM on Solana: outcome tokens backed 1:1 by USDC, uniform
+LVR for LPs, 2% swap fee split DAO/creator. Its own README lists its
+top knowingly-accepted risk as **"centralized admin-only resolution
+(no oracle/timelock/dispute)"** — `resolve_market` /
+`resolve_group` are signer-gated on `market.authority`. That is exactly
+the trust step we delete.
+
+**Mechanism (validated against their source, no pm-AMM code changes):**
+
+- `initialize_market` sets `market.authority` = the creating signer.
+  Our settlement program CPIs it with a **resolver PDA** as that signer
+  (`invoke_signed`), so the market's resolution authority is a Stoppage
+  PDA from birth.
+- Deposit, swap, LP residual claims, and `claim_winnings` are already
+  permissionless — liquidity and trading stay open to everyone.
+- New instruction `resolve_pmamm_market`: first CPI into the market's
+  bound validator (TxLINE Merkle proof / attestation / Pyth) exactly as
+  our peer-vault settle does; only on a verified proof, CPI
+  `resolve_market(winning_side)` signed by the resolver PDA. Failed
+  proof ⇒ the whole transaction reverts; the market cannot resolve any
+  other way — there is no admin path, by construction.
+
+**Fit table**
+
+| Factor | Stoppage today | Gap |
+|---|---|---|
+| Real user/problem | pm-AMM's own README names admin-only resolution as its top risk; World's Chainlink launch pitches resolution speed (2h→5min) — the market's live pain is resolution trust | Name both as the failing customer in one line each |
+| Working end-to-end demo | Settlement loop deployed + exercised (3 oracles, fresh-desk e2e); pm-AMM is live infra, not a mock | New bridge module must be demoed settling a real pm-AMM market on devnet |
+| Reason it belongs on Solana | Atomic CPI proof-verify + resolve in one tx only exists on Solana | Already native |
+| Execution quality | Battle-tested receipt path, self-serve SDK | Week scope must stay narrow: bridge module + demo |
+| Bounty eligibility | pm-AMM would be the core market engine, not a side feature | Traction is the biggest bounty weight — treat the $1K as a long shot; build for the main track |
+
+### Risks (recorded, with mitigations)
+
+- **Window rule is the main risk.** Submitting Stoppage as-is scores
+  near zero; the bridge module + a live devnet settle of a pm-AMM
+  market *is* the submission. Everything else is disclosed foundation.
+- **Judge tension:** World bet on Chainlink (speed). Frame as the next
+  rung — "Chainlink made resolution fast; Stoppage makes it verifiable"
+  — and as the resolution layer for outcomes oracles can't
+  cryptographically speak to (sports stats, operator data). Complement,
+  not attack.
+- **CU budget:** pm-AMM hard-rules 400k CU on mutative ix; proof-verify
+  CPI + resolve CPI must fit one tx (our TxLINE settle path already
+  does the equivalent). Measure early, on day one.
+- **Group markets / vaults:** out of scope for the week — binary
+  markets only (`resolve_group` follows the identical authority
+  pattern if we extend later).
+
+### Plan (Dec 1 → Dec 8)
+
+1. **Dec 1–2:** pm-AMM devnet recon (mock USDC
+   `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`) — hand-run
+   initialize/deposit/swap/resolve via `@pm-amm/sdk` to confirm the
+   CPI shapes; then the resolver-PDA `initialize_market` CPI from our
+   program.
+2. **Dec 2–4:** `resolve_pmamm_market` (proof CPI → resolve CPI,
+   atomic) + registry/binding of pm-AMM market id ↔ claim ↔ validator
+   config; tests.
+3. **Dec 4–6:** UI surface (create a proof-gated pm-AMM market, trade
+   it, show the resolution proof panel) + settle at least one real
+   devnet market end-to-end with tx sigs recorded here.
+4. **Dec 6–8:** demo video (act structure in PITCH-PERPS-PM.md),
+   prior-work disclosure, submission with edits-allowed-until-close.
+
 ---
 
 *Archived: Aug 2026*

@@ -1,9 +1,11 @@
 # Roadmap
 
-Target: TxODDS World Cup track (Superteam Earn) — the autonomous
-agent/tool track: build a running agent or tool that ingests TxLINE feeds
-and executes a defined strategy. **Submissions close July 19, 2026 at
-23:59 UTC.** Winners are announced July 29, 2026.
+Target: **Perps and Prediction Markets hackathon (Solana Foundation,
+hackathons.solana.com)** — the pm-AMM resolution layer as the Dec 1–8
+build delta. **Submissions close Tuesday Dec 8, 2026 at 4pm ET (21:00
+UTC); judging through Dec 15.** Judges score only work built Dec 1–8;
+all prior dev is disclosed open-source foundation. Fit, window rules,
+and plan: docs/hackathons.md §5. Pitch: docs/PITCH-PERPS-PM.md.
 
 This file is the single status ledger. If something is deployed, broken,
 or descoped, it's recorded here and nowhere else.
@@ -114,6 +116,43 @@ settling one real market), with in-window product work aimed at
 operator self-serve. Work is judged only if done Sep 14 – Oct 12;
 prior hackathon work must be disclosed. Stocklana (tokenized stocks,
 closed Sept 25) was assessed and skipped as off-identity.
+
+## Perps & PM hackathon entry decided + pm-AMM delta (2026-12-01)
+
+**Next entry: Solana Foundation's Perps and Prediction Markets
+hackathon, submissions due Dec 8, 2026 4pm ET.** Landscape research
+(2026-12-01, Colosseum Copilot precedents + live-market web survey)
+recorded in docs/hackathons.md §5. Brief names our wedge twice
+("resolution and oracles"; "settlement"); judges (World, Phoenix,
+Solflare) score one question — "a real product people will actually
+use" — and **only work built Dec 1–8**, so the repo's prior state
+(TxODDS/Superteam Jul, KeeperHub Aug, AnsemHack Sept, World's Fair
+draft Oct; last commit Oct 23) is disclosed foundation, not the
+submission.
+
+**Build delta decided: the pm-AMM resolution layer.** Stoppage becomes
+the proof-gated resolver for pm-AMM outcome-token markets. pm-AMM
+(github.com/EwanSpark/pm-amm, MIT, live on devnet + mainnet, program
+`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`, SDK `@pm-amm/sdk`
+0.2.0) lists its top knowingly-accepted risk as "centralized
+admin-only resolution (no oracle/timelock/dispute)" —
+`resolve_market`/`resolve_group` are signer-gated on
+`market.authority`. Mechanism, validated against their source this
+session (no pm-AMM code changes):
+
+- Our settlement program CPIs `initialize_market` with a **resolver
+  PDA** as the authority signer (`invoke_signed`) — resolution
+  authority is a Stoppage PDA from birth.
+- Deposit/swap/LP-residual/`claim_winnings` are already
+  permissionless; liquidity and trading stay open.
+- New `resolve_pmamm_market`: CPI bound validator → verified proof →
+  CPI `resolve_market(winning_side)` signed by the resolver PDA, all
+  atomic. Failed proof reverts; no other resolution path exists.
+
+pm-AMM source cloned to `/tmp/pm-amm` (4.4MB) for reference; its IDL
+is the integration surface. Risks and mitigations (CU budget 400k
+mutative-ix rule, World/Chainlink judge tension, bounty traction
+weighting) in hackathons.md §5. Pitch skeleton: PITCH-PERPS-PM.md.
 
 ## Colosseum Copilot landscape research (2026-10-07)
 
