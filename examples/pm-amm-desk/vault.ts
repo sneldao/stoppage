@@ -60,6 +60,7 @@ import {
   fetchFixtures,
   fetchHistoricalScores,
   fetchStatValidation,
+  GamePhase,
   isFixtureFinished,
   loadCredentials,
   matchIdFromFixture,
@@ -549,9 +550,29 @@ async function findTxlineFixture(): Promise<{
   const explicitId = arg("fixture") ? Number(arg("fixture")) : undefined;
   const statKey = argNum("stat-key") ?? 1; // 1 = total goals
   const fixtures = await fetchFixtures(network, creds);
-  const candidates = explicitId
-    ? fixtures.filter((f) => f.FixtureId === explicitId)
-    : fixtures.filter(isFixtureFinished);
+  let candidates: Fixture[];
+  if (explicitId) {
+    const fromSnapshot = fixtures.filter((f) => f.FixtureId === explicitId);
+    if (fromSnapshot.length > 0) {
+      candidates = fromSnapshot;
+    } else {
+      // Finished fixtures age out of the live snapshot well before the
+      // replay window opens (~6h after FT). With an explicit id, probe the
+      // historical endpoint directly instead of giving up.
+      candidates = [
+        {
+          FixtureId: explicitId,
+          GameState: GamePhase.Finished,
+          StartTime: 0,
+          Participant1: arg("p1") ?? "Home",
+          Participant2: arg("p2") ?? "Away",
+          Participant1IsHome: true,
+        },
+      ];
+    }
+  } else {
+    candidates = fixtures.filter(isFixtureFinished);
+  }
   for (const fixture of candidates) {
     const fixtureId = fixture.FixtureId;
     let scores;
