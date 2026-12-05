@@ -33,15 +33,27 @@ care that the resolution path has no admin key and no substitutable
 verifier. The demo never asks "would you bet here" — it shows what
 the mechanism enables for a live protocol and names the customer.
 
-## 2:00 pitch/demo act structure
+## 2:00 pitch/demo act structure (revised 2026-12-05 — interaction first)
+
+The video opens with use, not mechanism. Judges are consumer-product
+operators (Solflare Perps = Phoenix in-wallet; World = consumer
+prediction market at 1M-waitlist scale); every Stocklana winner was
+usable in the first minute. Record only after the interactive loop
+lands on /pmamm.
 
 | Time | Beat | Visual |
 |---|---|---|
-| 0:00–0:20 | **Problem.** Prediction markets grew up on Solana in 2026 and every venue still settles on a trust step: UMA dispute windows, admin keys, an oracle's word. Chainlink cut World's settlement from 2h to 5min — faster trust, still trust. | venue logos → freeze on pm-AMM's "Known limitations: centralized admin-only resolution" |
-| 0:20–0:50 | **The week's work.** The vault authority pins the verifier at creation — immutable on-chain binding: validator program, its accounts, the exact claim. pm-AMM makes the vault PDA the market authority; the only resolution door is our program, which checks the caller-supplied verifier against the binding before the proof CPI. | Explorer: the bind tx, the binding account, then the atomic proof-verify + `resolve_bet_vault` tx |
-| 0:50–1:20 | **The failure cases are the evidence.** Two landed, reverted transactions: a foreign verifier → `ValidatorNotBound`; a proof that says YES with a claimed NO → `ProofOutcomeMismatch`. Then the valid proof resolves the market. | Explorer: both reverted txs, error codes highlighted, then the successful resolve |
-| 1:20–1:40 | **Honest scope, up front.** The demo vault is operator-attested — a desk key signed the observation; the mechanism guarantees who could verify and that the signature checked, not that the number reflects reality. Where the claim is stronger (TxLINE's Merkle-anchored stats on a real fixture), the same instruction takes that proof unchanged. | /pmamm page: trust model in paragraph one, decoded receipt, signing key visible |
-| 1:40–2:00 | **Vision + ask.** The resolution layer for anything that needs a verified bool to move money — pm-AMM vaults today, prediction markets, futarchy, data vendors. Operators bring their markets and their oracles; the SDK is the product. | /operators page + failure-case rows |
+| 0:00–0:25 | **Use it.** A person — not a CLI — trades the live vault: burner wallet in one click, in-app faucet, commit YES in under 60 seconds, position visible. Narration: "this market has no admin key. No one can resolve it — not me, not the operator, not a multisig." | screen recording of /pmamm: connect → faucet → commit → position, unedited |
+| 0:25–0:45 | **Problem.** Every prediction market on Solana settles on a trust step: UMA dispute windows, admin keys, an oracle's word. pm-AMM's own README names it: "centralized admin-only resolution." Every consumer app built on it this week inherits the hole — their own READMEs disclose it. | freeze on pm-AMM's limitation line |
+| 0:45–1:10 | **The mechanism.** The vault authority pins the verifier at creation — immutable on-chain binding: validator program, its accounts, the exact claim. pm-AMM makes the vault PDA the market authority; the only resolution door is our program, which signs only after the bound verifier confirms the bound claim — inside the same transaction. | Explorer: the binding account, then the atomic proof-verify + `resolve_bet_vault` tx |
+| 1:10–1:30 | **The failure cases are the evidence.** Two landed, reverted transactions: foreign verifier → `ValidatorNotBound`; contradicting proof → `ProofOutcomeMismatch`. Then watch the live vault resolve — the viewer's own position settles, claimable in the same UI they just used. | reverted txs, then the resolution landing in the UI, then claim |
+| 1:30–1:45 | **Honest scope.** Operator-attested demo vaults say who verified, not that the number is true — the TxLINE Merkle-anchored vault is the strong form, resolving a real fixture during judging week. Devnet, and why. | /pmamm trust note, TxLINE vault row |
+| 1:45–2:00 | **Vision + ask.** The resolution layer for anything that needs a verified bool to move money — operators bring markets and oracles; the SDK is the product. Judges can trade the live vaults all week; resolution happens while they watch. | /operators page + the live-vaults strip |
+
+**The closing beat (do not name competitors):** judges who read three
+pm-AMM submissions this week will read the same disclosed limitation
+in each — resolution by a trusted key. This submission is the one
+that closes it. Let them notice; never say it.
 
 ## Competitive positioning (researched 2026-12-01)
 

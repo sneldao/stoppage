@@ -5259,3 +5259,26 @@ body {
 .jev-proof .eyebrow { margin-bottom: 10px; }
 .jev-proof .proof-path { margin-top: 0; }
 @media (max-width: 800px) { .jev-mind-grid { grid-template-columns: 1fr; } }
+
+/* ── /pmamm interactive trade panel ── */
+.pmamm-trade-start,
+.pmamm-trade-panel { display: flex; flex-direction: column; gap: 10px; border-color: rgba(0, 255, 136, .4); }
+.pmamm-trade-start > span:first-child,
+.pmamm-trade-panel > span:first-child { color: var(--ink); font: 400 12px/1.5 inherit; letter-spacing: 0; text-transform: none; }
+.pmamm-trade-note { color: var(--muted); font-size: 11px; }
+.pmamm-trade-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pmamm-btn { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--ink); cursor: pointer; font: 700 10px "DM Mono", monospace; letter-spacing: .06em; padding: 8px 12px; text-transform: uppercase; }
+.pmamm-btn:hover:not(:disabled) { border-color: var(--lime); color: var(--lime); }
+.pmamm-btn:disabled { cursor: wait; opacity: .5; }
+.pmamm-btn-primary { border-color: var(--lime); color: var(--lime); }
+.pmamm-btn-yes { border-color: var(--lime); color: var(--lime); min-width: 56px; }
+.pmamm-btn-no { border-color: #ff7a90; color: #ff7a90; min-width: 56px; }
+.pmamm-btn-no:hover:not(:disabled) { border-color: #ff7a90; color: #ff7a90; }
+.pmamm-btn-quiet { border-color: transparent; color: var(--muted); }
+.pmamm-amount { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; color: var(--ink); font: 700 11px "DM Mono", monospace; padding: 7px 8px; width: 72px; }
+.pmamm-trade-wallet-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; color: var(--ink); font-size: 12px; }
+.pmamm-trade-status { font-size: 11px; }
+.pmamm-status-working { color: var(--muted); }
+.pmamm-status-done { color: var(--lime); }
+.pmamm-status-error { color: #ff7a90; }
+.pmamm-trade-vault { border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; padding-top: 10px; font-size: 12px; color: var(--ink); }

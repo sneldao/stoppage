@@ -117,6 +117,81 @@ operator self-serve. Work is judged only if done Sep 14 – Oct 12;
 prior hackathon work must be disclosed. Stocklana (tokenized stocks,
 closed Sept 25) was assessed and skipped as off-identity.
 
+## Interactive desk shipped + TxLINE judging-week vaults live (2026-12-05/06)
+
+The reprioritization's items 1–2 landed same-night:
+
+**Interactive trade loop on /pmamm, verified end-to-end in-browser.**
+One-click burner wallet (or Phantom/Solflare on devnet) → in-app
+faucet → commit YES/NO → position display → claim. The faucet is a
+proxy (`/api/pmamm/faucet`): the official pm-AMM faucet usually
+returns `solSkipped: "reserve"` — mUSDC but no SOL, stranding visitors
+at the fee line — so the proxy tops up 0.02 SOL server-side from a
+drip wallet (`PMAMM_DRIP_SECRET`) when the burner is dry. Burner keys
+stay in browser localStorage; nothing custodial server-side. Verified
+with a real browser session: faucet → 1000 mUSDC + 0.02 SOL → commit
+10 YES on Manchester City vs Chelsea (pot moved 20 → 30 mUSDC
+on-chain) → position renders. Parsing correctness matters: the first
+version of the vault API hand-rolled the account layout and rendered
+garbage state — fixed to decode through the SDK's canonical decoder;
+the wrong front-end data was likely half the visitor confusion.
+
+**Two TxLINE-bound vaults on real upcoming fixtures** — real
+prediction markets (outcome unknown at commit time), no operator key
+anywhere in the loop. New desk mode `create-fixture` builds them from
+the snapshot: commit window runs now → kickoff, binding pins the
+TxLINE validator + the daily-scores roots PDA for the fixture's epoch
+day + the exact claim; `settle-txline` resolves the final seq from the
+scoreline at settle time. Coverage verified live on devnet same-day:
+today's Chelsea vs Liverpool produced 1,031 score entries with a
+finished state (snapshot GameState metadata lags — trust the scores
+endpoint). Proof availability follows the known ~6h post-FT anchor
+lag.
+
+| Vault | Fixture | Commit window closes | Resolution ETA |
+|---|---|---|---|
+| 257785854495155 | Tottenham vs Arsenal: goals over 2 (Sun 6 Dec 16:30 UTC) | Sun 6 Dec ~16:24 UTC | Mon 7 Dec early UTC |
+| 101799339721026 | Manchester City vs Chelsea: goals over 2 (Sat 12 Dec 17:30 UTC) | Sat 12 Dec ~17:24 UTC | Sun 13 Dec early UTC |
+
+Both seeded 12 YES / 8 NO by the desk. The derby vault is the video
+artifact — resolve it Monday morning and the video shows a real
+TxLINE-proof resolution, not a retread of the operator vault. The
+City–Chelsea vault is the judging-week theater: commits open for any
+judge any time Dec 6–12, resolution lands mid-judging.
+
+**Ops schedule (time-critical, exact commands):**
+- Sun 6 Dec after 16:25 UTC: `npx tsx examples/pm-amm-desk/vault.ts launch 257785854495155`
+- Mon 7 Dec morning UTC: `npx tsx examples/pm-amm-desk/vault.ts settle-txline 257785854495155` then `finalize 257785854495155`
+- Sat 12 Dec after 17:25 UTC: `launch 101799339721026`; Sun 13 Dec: `settle-txline 101799339721026` + finalize
+- If a settle 404s, the proof hasn't anchored yet — retry hourly; the ~6h post-FT window is approximate.
+
+## Frontrunner reprioritization — interaction before video (2026-12-05)
+
+Mid-window reset after two independent signals: (a) visitor feedback
+that the frontend makes the hackathon's primitives hard to interact
+with, (b) a competition scan (docs/hackathons.md §5 — 220+ submissions,
+consumer apps with burner wallets, in-app faucets, sub-90-second
+trades, judging-week-open markets). The /pmamm surface was a read-only
+evidence museum; the mechanism was landable but untouchable. Winner
+evidence (Stocklana same-platform results + the Colosseum corpus) is
+unambiguous: usable consumer-facing products win, read-only
+infrastructure does not — even when the infrastructure is real.
+
+**Decision: invert the remaining plan. Interaction first, video last.**
+
+1. Interactive trade loop on /pmamm: burner-or-wallet start, in-app
+   faucet, commit YES/NO, positions, claim — every primitive in
+   browser, no CLI. Build tonight (Dec 5–6).
+2. Judging-week vaults timed Dec 8–15: one TxLINE-verified real
+   fixture resolving during judging, one attested crypto-native
+   question, one long-horizon commit-phase vault. (Dec 6–7)
+3. Demo video recorded only after 1–2 land (Dec 7), submission edited
+   until close (Dec 8 4pm ET).
+4. Distribution during judging week: Spark Telegram, hackathon
+   Discord, X — traction is the bounty's biggest weight.
+5. Open: mainnet resolution-layer deployment (~2 SOL rent) — see
+   hackathons.md §5 for the trade-off.
+
 ## Perps & PM hackathon entry decided + pm-AMM delta (2026-12-01)
 **Next entry: Solana Foundation's Perps and Prediction Markets
 hackathon, submissions due Dec 8, 2026 4pm ET.** Landscape research

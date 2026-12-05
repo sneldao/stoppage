@@ -2,10 +2,18 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@stoppage/sdk", "@stoppage/txline", "@stoppage/quant"],
-  // Next 16 builds with Turbopack by default; an empty turbopack config
-  // acknowledges that so the webpack block below only applies to --webpack
-  // builds (same approach pir8 landed on).
-  turbopack: {},
+  // Next 16 builds with Turbopack by default. resolveAlias mirrors the
+  // webpack fallback below: @anchor-lang/core's browser build references
+  // node builtins in dead code paths (ANCHOR_WALLET file loading) —
+  // @pm-amm/sdk pulls anchor into the client bundle for the /pmamm
+  // trade panel.
+  turbopack: {
+    resolveAlias: {
+      fs: { browser: "./empty-module.js" },
+      path: { browser: "./empty-module.js" },
+      os: { browser: "./empty-module.js" },
+    },
+  },
   webpack: (config) => {
     // wallet-adapter pulls in optional node deps that don't exist in the browser
     config.resolve.fallback = {

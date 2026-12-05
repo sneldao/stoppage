@@ -558,6 +558,97 @@ Two integration seams exist; the **Bet Vault v2 path is the chosen one**
 4. **Dec 6–8:** demo video (act structure in PITCH-PERPS-PM.md),
    prior-work disclosure, submission with edits-allowed-until-close.
 
+### Competition scan (2026-12-05, mid-window)
+
+Sources: hackathons.solana.com live counters, GitHub search for repos
+created since Dec 1 naming pm-AMM / Solana prediction markets
+(~84 + ~117 repos respectively), competitor READMEs, Stocklana
+results, Colosseum Copilot precedent corpus, Solflare/Phoenix/World
+product research.
+
+**Scale:** 1,609 registered, 220 submissions as of Dec 5 — larger and
+faster-filling than expected. The pm-AMM hackathon kit
+(predict-pm-amm.dev/hackathon.md) is agent-ready, so a crowd of
+pm-AMM consumer apps was always inevitable; it exists.
+
+**The consumer UX bar among live competitors** (verified in their
+READMEs/demos): in-browser burner wallet option, in-app faucet button
+(the official faucet drips mUSDC + devnet SOL), trade executable in
+under 90 seconds, positions + claim in the same page, live
+`/api/traction` endpoints, and market questions deliberately timed to
+stay open through judging week so judges can trade live. Clearcall
+(clearcall-app.vercel.app) and Hunch (two independent repos) are the
+archetypes. **This is now table stakes, not a differentiator.**
+
+**Direct resolution-space competitors:**
+
+| Project | What it is | Why stoppage's claim still stands |
+|---|---|---|
+| XCapital Settlement Guard | Operator decision-support: HOLD/READY check before the resolution authority signs | Advisory — the trusted key still resolves; a guardrail, not a gate. Crisp 57-second pitch though: clarity is their weapon |
+| StrikePulse | Consumer rolling price-strike markets, "verifiable Pyth auto-resolution" | Pyth-only, price-only, and their own status says 0 markets/0 trades as of Dec 4. Stoppage already has a deployed Pyth validator as one of three oracle types |
+| Clearcall | "Verifiable" = transparent on explorer; resolution is still the creator key | Transparency is not trustlessness — the hole pm-AMM's README names is still open in their design |
+
+**None of the scanned submissions removes the trusted resolver key.**
+Ours is still the only proof-gated resolution path — but every
+consumer app is more usable than our surface today, and judges can
+trade on theirs. The moat is worthless if judges can't touch the
+product.
+
+**Winner-pattern evidence (what actually wins):**
+
+- *Stocklana (same platform, same judging style, 604 submissions,
+  results Oct 23):* every main-track winner is consumer-usable right
+  now — Roster Finance ($35K, "14 markets live on Solana"), Draw,
+  Neo, CRESCO, Xorr (mainnet-live agents, "never holds your money,
+  revoke in one tap" — our exact trust story told consumer-side).
+  Bounty prizes went to playable games (AgarIPO). Mainnet presence is
+  a recurring winner flex.
+- *Colosseum corpus (Copilot evidence, all hackathons):*
+  prediction-market winners are consumer products (Capitola, Trepa,
+  Fora, Melee, Pregame); pure oracle/resolution/settlement
+  infrastructure projects (PredictProof, Predge, Oráculo, Bright
+  Sight, Predict Link) have zero awards — they died on thin demos.
+  Our deployed + exercised + failure-cases evidence separates us from
+  the graveyard, but the consumer-usability gap does not.
+- *Judge composition:* Solflare Perps IS Phoenix's order book inside
+  the Solflare wallet; World opened a consumer prediction market to
+  a 1M waitlist with Chainlink resolution (Sept 2026). All three
+  judges operate consumer products where the bar is wallet-native,
+  frictionless, minute-one comprehension.
+
+### Frontrunner reprioritization (decided 2026-12-05, after visitor feedback)
+
+Visitor feedback (Solana community members, Dec 4–5): the frontend
+makes the hackathon's primitives hard to interact with. Correct — the
+/pmamm surface is a read-only evidence museum; the only interactive
+path is a CLI. The plan order inverts: **interaction first, video
+last.**
+
+1. **Interactive trade loop on /pmamm** — SHIPPED Dec 5/6 and
+   verified end-to-end in a real browser session: one-click burner OR
+   devnet wallet, in-app faucet (proxied, with a server-side SOL
+   top-up closing the official faucet's `solSkipped: "reserve"` gap),
+   commit YES/NO, positions, claim. Every primitive a judge must
+   touch, in-browser, zero CLI.
+2. **Judging-week vaults** — SHIPPED Dec 5/6, both TxLINE-bound real
+   upcoming fixtures (no operator key in the loop): Tottenham vs
+   Arsenal Sun 6 Dec (the video artifact — resolves Mon morning) and
+   Manchester City vs Chelsea Sat 12 Dec (the judging-week theater —
+   commits open to any judge Dec 6–12, resolution lands mid-judging).
+   Ops schedule with exact commands in ROADMAP.md.
+3. **Demo video recorded only after 1–2 land** — it must show a person
+   using the product in under 90 seconds, not a tour of receipts.
+4. **Distribution during judging** — Spark Telegram, hackathon
+   Discord, X. The hook: "you are trading in a market no admin key
+   can resolve — check the binding yourself." Traction is the bounty's
+   biggest weight and increasingly the main track's.
+5. **Open decision — mainnet:** the resolution layer takes no bets and
+   holds no house book, so the legal objection to mainnet applies to
+   the betting app, not the settlement primitive. One small real-USDC
+   proof-gated vault on mainnet reframes the submission from demo to
+   live infrastructure (the Roster/Xorr winner pattern). Cost: ~2 SOL
+   deploy rent. Not decided; devnet + real users is the fallback.
+
 ---
 
 *Archived: Aug 2026*

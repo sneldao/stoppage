@@ -24,6 +24,7 @@ import {
   SETTLEMENT_PROGRAM_ID,
   derivePmammResolverPda,
 } from "@stoppage/sdk";
+import { PmAmmClient } from "@pm-amm/sdk";
 
 /** The demo vault desk's vaults (create/commit/launch/settle via
  * examples/pm-amm-desk/vault.ts with the Stoppage resolver AND
@@ -32,6 +33,8 @@ import {
  * by the unbound instruction and doesn't represent the shipped
  * mechanism. */
 const DEMO_VAULT_IDS: bigint[] = [
+  101799339721026n, // "Manchester City vs Chelsea: goals over 2" — TxLINE-bound, real upcoming fixture (Sat 12 Dec), judging-week flagship
+  257785854495155n, // "Tottenham vs Arsenal: goals over 2" — TxLINE-bound, real upcoming fixture (Sun 6 Dec)
   262160250825507n, // "Punts over 7.5 — bound verifier v2" — operator-attested, proof-gated
 ];
 
@@ -59,6 +62,7 @@ export interface PmammVaultRow {
   winningSide: 0 | 1 | 2; // 0 = unresolved, 1 = YES, 2 = NO (pm-AMM encoding)
   settled: boolean;
   marketEndTs: number;
+  commitEndTs: number;
   /** The vault authority's immutable verifier pin, written at creation. */
   binding: PmammVaultBinding | null;
 }
@@ -79,6 +83,7 @@ export function parseBetVault(data: Buffer): {
   winningSide: number;
   settled: boolean;
   marketEndTs: number;
+  commitEndTs: number;
 } {
   const off = 8; // Anchor discriminator
   let o = off;
@@ -95,7 +100,7 @@ export function parseBetVault(data: Buffer): {
     .toString("utf8")
     .replace(/\0+$/, "");
   o += 64;
-  o += 8; // commitEndTs
+  const commitEndTs = Number(data.readBigInt64LE(o));
   const marketEndTs = Number(data.readBigInt64LE(o));
   o += 8;
   const yesTotal = Number(data.readBigUInt64LE(o));
@@ -135,6 +140,7 @@ export function parseBetVault(data: Buffer): {
     winningSide,
     settled,
     marketEndTs,
+    commitEndTs,
   };
 }
 
@@ -152,27 +158,49 @@ export async function fetchPmammVaults(
   conn: Connection
 ): Promise<PmammVaultRow[]> {
   const [stoppageResolver] = derivePmammResolverPda();
+  const client = PmAmmClient.readOnly(
+    conn,
+    new PublicKey(PM_AMM_PROGRAM_ID),
+    new PublicKey(PM_AMM_DEVNET_COLLATERAL)
+  );
   const rows: PmammVaultRow[] = [];
   for (const id of demoVaultIds()) {
     const pda = deriveBetVaultPda(id);
-    const info = await conn.getAccountInfo(pda);
-    if (!info) continue;
-    const v = parseBetVault(info.data);
+    // Decode through the pm-AMM SDK, never hand-rolled offsets: the
+    // hand-rolled parser drifted from the vault layout (payout_pool and
+    // friends) and rendered garbage state — the canonical decoder can't.
+    const v = await client.fetchBetVault(pda);
+    if (!v) continue;
+    const av = v as unknown as {
+      authority: PublicKey;
+      resolver: PublicKey;
+      name: number[];
+      yesTotal: { toString(): string };
+      noTotal: { toString(): string };
+      commitCount: number;
+      launched: boolean;
+      market: PublicKey;
+      winningSide: number;
+      settled: boolean;
+      marketEndTs: { toString(): string };
+      commitEndTs: { toString(): string };
+    };
     const bindingInfo = await conn.getAccountInfo(derivePmammBindingPdaLocal(pda));
     rows.push({
       vaultId: id.toString(),
       vaultPda: pda.toBase58(),
-      name: v.name,
-      resolver: v.resolver,
-      resolverIsStoppage: v.resolver === stoppageResolver.toBase58(),
-      yesTotal: v.yesTotal / 1e6,
-      noTotal: v.noTotal / 1e6,
-      commitCount: v.commitCount,
-      launched: v.launched,
-      market: v.launched ? v.market : null,
-      winningSide: v.winningSide as 0 | 1 | 2,
-      settled: v.settled,
-      marketEndTs: v.marketEndTs,
+      name: Buffer.from(av.name).toString("utf8").replace(/\0+$/, ""),
+      resolver: av.resolver.toBase58(),
+      resolverIsStoppage: av.resolver.toBase58() === stoppageResolver.toBase58(),
+      yesTotal: Number(av.yesTotal.toString()) / 1e6,
+      noTotal: Number(av.noTotal.toString()) / 1e6,
+      commitCount: av.commitCount,
+      launched: av.launched,
+      market: av.launched ? av.market.toBase58() : null,
+      winningSide: av.winningSide as 0 | 1 | 2,
+      settled: av.settled,
+      marketEndTs: Number(av.marketEndTs.toString()),
+      commitEndTs: Number(av.commitEndTs.toString()),
       binding: bindingInfo ? parsePmammBinding(bindingInfo.data) : null,
     });
   }

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { PmammTrade } from "@/components/PmammTrade";
 
 /**
  * /pmamm — the week's build delta, made inspectable.
@@ -51,6 +52,7 @@ interface VaultRow {
   winningSide: 0 | 1 | 2; // pm-AMM encoding: 0 unresolved, 1 YES, 2 NO
   settled: boolean;
   marketEndTs: number;
+  commitEndTs: number;
   binding: PmammVaultBinding | null;
 }
 
@@ -168,7 +170,7 @@ function VaultRow({ vault }: { vault: VaultRow }) {
           ? resolved
             ? `resolved ${vault.winningSide === 1 ? "YES" : "NO"}${vault.settled ? " · paid out" : ""} · ${fmtDate(vault.marketEndTs)}`
             : `market live · closes ${fmtDate(vault.marketEndTs)}`
-          : `committing · closes ${fmtDate(vault.marketEndTs)}`}
+          : `committing · closes ${fmtDate(vault.commitEndTs)}`}
       </span>
       {vault.binding && (
         <span>
@@ -179,13 +181,20 @@ function VaultRow({ vault }: { vault: VaultRow }) {
       )}
       {proof && (
         <span className="receipts-row">
-          decoded receipt — verifier {validatorLabel(ATTESTATION_VALIDATOR)}; attestor
-          key <code>{proof.resolver?.slice(0, 8)}…</code> (the desk, an operator oracle);
-          claim &ldquo;{claimLabel(proof.statement ?? "")}&rdquo;; observation digest{" "}
-          <code>{proof.merkleRoot?.slice(0, 16)}…</code> (SHA-256 of the signed message,
-          not a Merkle root); verdict{" "}
-          <strong>{(proof.outcome ?? "").toUpperCase()}</strong>; the Stoppage PDA signed
-          pm-AMM&apos;s resolve only after the signature verified — same transaction
+          decoded receipt — verifier{" "}
+          {validatorLabel(vault.binding?.validatorProgram)}; claim &ldquo;
+          {claimLabel(proof.statement ?? "")}&rdquo;; verdict{" "}
+          <strong>{(proof.outcome ?? "").toUpperCase()}</strong>; the Stoppage PDA
+          signed pm-AMM&apos;s resolve only after the proof verified — same
+          transaction.{" "}
+          {vault.binding?.validatorProgram === ATTESTATION_VALIDATOR && (
+            <>
+              Honest scope: operator-attested — the desk key{" "}
+              <code>{proof.resolver?.slice(0, 8)}…</code> signed the observation.
+              The mechanism guarantees who could verify and that the signature
+              checked; it does not certify the number reflects reality.
+            </>
+          )}
         </span>
       )}
       {proofError && <span className="receipts-row-error">{proofError}</span>}
@@ -223,20 +232,16 @@ function proofOkStatement(bindingStmt: string, proofStmt: string | undefined): b
 export default function PmammPage() {
   const [data, setData] = useState<VaultsResponse | null>(null);
 
-  useEffect(() => {
-    let live = true;
+  const refresh = useCallback(() => {
     fetch("/api/pmamm/vaults")
       .then((r) => r.json())
-      .then((d: VaultsResponse) => {
-        if (live) setData(d);
-      })
-      .catch(() => {
-        if (live) setData({ ok: false, error: "failed to read vaults from chain" });
-      });
-    return () => {
-      live = false;
-    };
+      .then((d: VaultsResponse) => setData(d))
+      .catch(() => setData({ ok: false, error: "failed to read vaults from chain" }));
   }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   const vaults = data?.vaults ?? [];
 
@@ -247,24 +252,21 @@ export default function PmammPage() {
           <div className="keystone-receipts-head">
             <p className="eyebrow">Settlement infrastructure · the week&apos;s build</p>
             <h1>Vaults only a proof can resolve</h1>
+          </div>
+
+          {data?.ok && <PmammTrade vaults={vaults} onRefresh={refresh} />}
+
+          <div className="keystone-receipts-head">
             <p className="keystone-receipts-note">
-              This is a settlement layer for trading protocols, not a betting
-              destination. pm-AMM — an open-source MIT implementation
-              (github.com/EwanSpark/pm-amm) of Paradigm&apos;s pm-AMM design — lists
-              its own top risk as &ldquo;centralized admin-only resolution.&rdquo;
-              This integration removes it: the vault&apos;s authority pins a verifier
-              at creation (immutable, on-chain — program, accounts, and the exact
-              claim), the market&apos;s authority is the vault PDA so no key can
-              resolve it, and the only resolution door is the Stoppage program,
-              which signs only after the <em>bound</em> verifier confirms the{" "}
-              <em>bound</em> claim, inside the same transaction.{" "}
-              <strong>Honest scope:</strong> the demo vault below is{" "}
-              <strong>operator-attested</strong> — a desk key signed the observation,
-              and the signing key is visible on the row. The mechanism guarantees who
-              could verify and that the signature checked; it does not certify the
-              number reflects reality. Where the claim is stronger (TxLINE&apos;s
-              Merkle-anchored sports stats), the same instruction takes that proof
-              unchanged.
+              pm-AMM — the open-source implementation of Paradigm&apos;s pm-AMM
+              design — lists its own top risk as &ldquo;centralized admin-only
+              resolution.&rdquo; These vaults remove it: the verifier is pinned at
+              creation (immutable on-chain — program, accounts, and the exact claim),
+              the market&apos;s authority is the vault PDA so no key can resolve it,
+              and the only resolution door signs solely after the bound verifier
+              confirms the bound claim in the same transaction. The two live vaults
+              resolve from <strong>TxLINE&apos;s Merkle-anchored stats on real
+              fixtures</strong> — no operator key anywhere in the loop.
             </p>
           </div>
 

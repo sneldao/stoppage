@@ -265,6 +265,7 @@ async function main(): Promise<void> {
   if (cmd === "faucet") return void (await cmdFaucet(desk));
 
   if (cmd === "create-txline") return void (await cmdCreateTxline(desk, client, resolverPda));
+  if (cmd === "create-fixture") return void (await cmdCreateFixture(desk, client, resolverPda));
 
   if (cmd === "init-resolver") {
     const info = await connection.getAccountInfo(resolverPda);
@@ -599,6 +600,91 @@ async function findTxlineFixture(): Promise<{
   );
 }
 
+
+/**
+ * create-fixture — a TxLINE-bound vault on an UPCOMING fixture: a real
+ * prediction market (outcome unknown at commit time), resolving from
+ * TxLINE's anchored Merkle proof hours after full time. The video
+ * artifact and the judging-week theater in one.
+ *
+ *   npx tsx examples/pm-amm-desk/vault.ts create-fixture --fixture 18147071 --threshold 2
+ *
+ * Commit window runs from now until kickoff (minus a small buffer);
+ * the desk launches after the window closes, and settles once the
+ * proof opens (~6h after FT) with plain \`settle-txline\` — the seq is
+ * resolved from the final scoreline at that point.
+ */
+async function cmdCreateFixture(desk: Keypair, client: PmAmmClient, resolverPda: PublicKey): Promise<void> {
+  const fixtureId = Number(arg("fixture"));
+  if (!fixtureId) throw new Error("create-fixture needs --fixture <id>");
+  const threshold = argNum("threshold") ?? 2; // YES iff total goals > threshold (over 2 = 3+ goals)
+  const statKey = argNum("stat-key") ?? 1;
+  const { network, creds } = loadCredentials();
+  const fixtures = await fetchFixtures(network, creds);
+  const fixture = fixtures.find((f) => f.FixtureId === fixtureId);
+  if (!fixture) throw new Error(`fixture ${fixtureId} not in the snapshot`);
+  const startMs = Number(fixture.StartTime);
+  const nowMs = Date.now();
+  const bufferSecs = argNum("kickoff-buffer-secs") ?? 300;
+  const commitSecs = Math.floor((startMs - nowMs) / 1000) - bufferSecs;
+  if (commitSecs < 120) {
+    throw new Error(`fixture kicks off too soon (${Math.floor((startMs - nowMs) / 60)}min) — commit window would be ${commitSecs}s`);
+  }
+  const marketSecs = argNum("market-secs") ?? 5 * 3600;
+
+  const home = fixture.Participant1IsHome ? fixture.Participant1 : fixture.Participant2;
+  const away = fixture.Participant1IsHome ? fixture.Participant2 : fixture.Participant1;
+  const name = `${home} vs ${away}: goals over ${threshold}`;
+  const statement = `total_goals_over:${threshold}:${fixtureId}`;
+
+  const txlineProgramId = new PublicKey(TXLINE_ORACLE_PROGRAM_IDS[network === "mainnet" ? "mainnet" : "devnet"]);
+  // The daily-scores tree is keyed by epoch day of the stat timestamps;
+  // for afternoon/evening UTC kickoffs that is the fixture's own day.
+  const epochDay = Math.floor(startMs / 1000 / 86400);
+  const [rootsPda] = deriveDailyScoresRootsPda(txlineProgramId, epochDay);
+
+  const out = await client.send.createBetVault({
+    name: name.slice(0, 64),
+    commitDurationSecs: commitSecs,
+    marketDurationSecs: marketSecs,
+    minTotal: argNum("min-total") ?? 20,
+    lpBps: argNum("lp-bps") ?? 5000,
+    resolver: resolverPda,
+    voidGraceSecs: argNum("void-grace-secs") ?? 3600,
+  });
+  const entry: VaultEntry = {
+    vaultId: out.vaultId,
+    vaultPda: out.betVaultPda,
+    name,
+    statement,
+    statKey,
+    op: 0, // gte — GreaterThan predicate ("over")
+    threshold,
+    scale: 1,
+    fixtureRef: String(fixtureId),
+    referenceTs: Math.floor(startMs / 1000),
+    oracle: "txline",
+    fixtureId,
+    // no seq — resolved from the final scoreline at settle time
+    network,
+  };
+  const entries = loadRegistry();
+  entries.push(entry);
+  saveRegistry(entries);
+  console.log(`vault ${out.vaultId} created (${out.betVaultPda})`);
+  console.log(`  ${name} — kickoff ${new Date(startMs).toUTCString()}`);
+  console.log(`  commit window: ${Math.floor(commitSecs / 3600)}h ${Math.floor((commitSecs % 3600) / 60)}m (closes ~${new Date(nowMs + commitSecs * 1000).toUTCString().slice(0, 22)})`);
+  console.log(`  claim: "${statement}" — TxLINE epoch day ${epochDay}`);
+  const bindSig = await sendAndConfirm(
+    desk,
+    [buildBindPmammVaultIx(desk.publicKey, new PublicKey(out.betVaultPda), statement, txlineProgramId, [rootsPda])],
+    "bind TxLINE verifier"
+  );
+  console.log(`  verifier pinned (TxLINE program ${txlineProgramId.toBase58().slice(0, 8)}…, roots PDA ${rootsPda.toBase58().slice(0, 8)}…): ${bindSig}`);
+  console.log(`  sig: ${out.signature}`);
+  console.log(`next: seed commits → launch after the window closes → settle-txline once the proof opens`);
+}
+
 async function cmdCreateTxline(desk: Keypair, client: PmAmmClient, resolverPda: PublicKey): Promise<void> {
   const found = await findTxlineFixture();
   const { fixture, seq, statKey, value, threshold, network } = found;
@@ -666,6 +752,23 @@ async function cmdSettleTxline(
     throw new Error("no verifier binding for this vault — create-txline writes it");
   }
   const { network, creds } = loadCredentials();
+  // Vaults created pre-match (create-fixture) carry no seq — the match
+  // hadn't been played yet. Resolve it now from the final scoreline.
+  if (entry.seq === undefined) {
+    const scores = await fetchHistoricalScores(network, creds, entry.fixtureId!);
+    if (!scores || scores.length === 0) {
+      throw new Error(`no historical scores for fixture ${entry.fixtureId} yet — match not covered or not finished`);
+    }
+    const last = scores[scores.length - 1];
+    entry.seq = last.Seq ?? (last as { seq?: number }).seq ?? scores.length;
+    const entries = loadRegistry();
+    const idx = entries.findIndex((x) => x.vaultId === entry.vaultId);
+    if (idx >= 0) {
+      entries[idx] = entry;
+      saveRegistry(entries);
+    }
+    console.log(`  resolved final seq ${entry.seq} from ${scores.length} score entries`);
+  }
   const proof = await fetchStatValidation(network, creds, entry.fixtureId!, entry.seq!, entry.statKey ?? 1);
   const value = Number(proof.statToProve.value);
   const holds = value > entry.threshold;
