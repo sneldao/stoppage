@@ -190,7 +190,7 @@ export function PmammTrade({
 
   if (!handle) {
     return (
-      <div className="keystone-receipt-row receipts-row pmamm-trade-start">
+      <div className="st-card keystone-receipt-row receipts-row pmamm-trade-start">
         <span>
           <strong>Trade it — don&apos;t take our word for it.</strong> These
           vaults are live on devnet. No account, no email: a burner wallet
@@ -200,12 +200,12 @@ export function PmammTrade({
         </span>
         <span className="pmamm-trade-actions">
           <button
-            className="pmamm-btn pmamm-btn-primary"
+            className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
             onClick={() => setBurner(createBurner())}
           >
             quick start — burner wallet
           </button>
-          <button className="pmamm-btn" onClick={() => walletModal.setVisible(true)}>
+          <button className="st-btn pmamm-btn" onClick={() => walletModal.setVisible(true)}>
             connect wallet
           </button>
         </span>
@@ -220,15 +220,15 @@ export function PmammTrade({
   /* ---------------- active panel ---------------- */
 
   return (
-    <div className="keystone-receipt-row receipts-row pmamm-trade-panel">
-      <span className="pmamm-trade-wallet-row">
+    <div className="st-card keystone-receipt-row receipts-row pmamm-trade-panel">
+      <span className="pmamm-trade-wallet-row st-tabular">
         <strong>
           {handle.kind === "burner" ? "burner" : "wallet"} {short(owner!)}
         </strong>{" "}
         · {musdc === null ? "…" : musdc.toFixed(0)} mUSDC ·{" "}
         {sol === null ? "…" : sol.toFixed(3)} SOL
         <button
-          className="pmamm-btn pmamm-btn-primary"
+          className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
           disabled={busyKey !== null}
           onClick={() => void onFaucet()}
         >
@@ -236,7 +236,7 @@ export function PmammTrade({
         </button>
         {handle.kind === "burner" ? (
           <button
-            className="pmamm-btn pmamm-btn-quiet"
+            className="st-btn st-btn--ghost pmamm-btn pmamm-btn-quiet"
             onClick={() => {
               clearBurner();
               setBurner(null);
@@ -245,7 +245,7 @@ export function PmammTrade({
             discard burner
           </button>
         ) : (
-          <button className="pmamm-btn pmamm-btn-quiet" onClick={() => void wallet.disconnect()}>
+          <button className="st-btn st-btn--ghost pmamm-btn pmamm-btn-quiet" onClick={() => void wallet.disconnect()}>
             disconnect
           </button>
         )}
@@ -302,7 +302,7 @@ export function PmammTrade({
               />{" "}
               mUSDC on
               <button
-                className="pmamm-btn pmamm-btn-yes"
+                className="st-btn st-btn--yes pmamm-btn pmamm-btn-yes"
                 disabled={!valid || busyKey !== null}
                 onClick={() =>
                   void runTx(v.vaultPda, `committing ${amount} mUSDC YES…`, () =>
@@ -313,7 +313,7 @@ export function PmammTrade({
                 YES
               </button>
               <button
-                className="pmamm-btn pmamm-btn-no"
+                className="st-btn st-btn--no pmamm-btn pmamm-btn-no"
                 disabled={!valid || busyKey !== null}
                 onClick={() =>
                   void runTx(v.vaultPda, `committing ${amount} mUSDC NO…`, () =>
@@ -363,7 +363,7 @@ export function PmammTrade({
             </span>
             <span className="pmamm-trade-actions">
               <button
-                className="pmamm-btn pmamm-btn-primary"
+                className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
                 disabled={busyKey !== null}
                 onClick={() =>
                   void runTx(v.vaultPda, "claiming…", () =>

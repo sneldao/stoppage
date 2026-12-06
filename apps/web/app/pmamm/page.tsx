@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { PmammTrade } from "@/components/PmammTrade";
+import { PotSplitBar } from "@/components/design/PotSplitBar";
+import { LifecycleStepper } from "@/components/design/LifecycleStepper";
+import { ProofHashReveal } from "@/components/design/ProofHashReveal";
+import type { FixtureLifecycle } from "@/lib/fixtures/unified";
 
 /**
  * /pmamm — the week's build delta, made inspectable.
@@ -119,6 +123,24 @@ function claimLabel(stmt: string): string {
   return `${statLabel} ${op} ${threshold}`;
 }
 
+/** Same lifecycle rules as lib/fixtures/unified — kept local so the page
+ * doesn't pull the full unified model just to badge a vault. */
+function vaultLifecycle(vault: VaultRow, nowSec: number): FixtureLifecycle {
+  if (vault.winningSide !== 0) return "settled";
+  if (vault.launched && nowSec < vault.marketEndTs) return "live";
+  if (vault.launched) return "settling";
+  if (nowSec < vault.commitEndTs) return "committing";
+  return "settling";
+}
+
+const VAULT_PILL: Record<FixtureLifecycle, { cls: string; label: string }> = {
+  live: { cls: "st-pill--live", label: "Live" },
+  committing: { cls: "st-pill--committing", label: "Committing" },
+  upcoming: { cls: "st-pill--upcoming", label: "Upcoming" },
+  settling: { cls: "st-pill--settling", label: "Settling" },
+  settled: { cls: "st-pill--settled", label: "Settled" },
+};
+
 function VaultRow({ vault }: { vault: VaultRow }) {
   const [proof, setProof] = useState<ProofResponse | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
@@ -142,7 +164,8 @@ function VaultRow({ vault }: { vault: VaultRow }) {
     };
   }, [vault.market, resolved]);
 
-  const pot = vault.yesTotal + vault.noTotal;
+  const lifecycle = vaultLifecycle(vault, Math.floor(Date.now() / 1000));
+  const pill = VAULT_PILL[lifecycle];
   const bindingOk =
     vault.binding !== null &&
     vault.resolverIsStoppage &&
@@ -150,25 +173,33 @@ function VaultRow({ vault }: { vault: VaultRow }) {
 
   const outcome = vault.winningSide === 1 ? "YES" : "NO";
   return (
-    <div className="keystone-receipt-row evidence-row">
-      <div className="evidence-head">
-        <strong className="evidence-title">{vault.name}</strong>
-        <span className="evidence-tags">
-          {vault.resolverIsStoppage ? (
-            <span className="receipts-week-tag">Stoppage resolver</span>
-          ) : (
-            <span className="receipts-row-error">resolver is not Stoppage</span>
-          )}
-          {vault.binding ? (
-            <span className="receipts-week-tag">verifier pinned</span>
-          ) : (
-            <span className="receipts-row-error">no verifier binding</span>
-          )}
+    <div className="st-card st-card--evidence keystone-receipt-row evidence-row">
+      <div className="st-fixture-meta">
+        <span className={`st-pill ${pill.cls}`}>{pill.label}</span>
+        {vault.binding && (
+          <span className="st-pill st-pill--verifier">
+            {vault.binding.validatorProgram === TXLINE_VALIDATOR
+              ? "TxLINE Merkle"
+              : vault.binding.validatorProgram === ATTESTATION_VALIDATOR
+                ? "Operator Attested"
+                : "Bound Verifier"}
+          </span>
+        )}
+        <span className="st-fixture-venue">
+          {!vault.resolverIsStoppage && "resolver is not Stoppage · "}
+          {!vault.binding && "no verifier binding · "}
+          {vault.commitCount} commit{vault.commitCount === 1 ? "" : "s"} · pm-AMM
         </span>
       </div>
+      <strong className="evidence-title st-fixture-title">{vault.name}</strong>
+      <PotSplitBar
+        yes={vault.yesTotal}
+        no={vault.noTotal}
+        unit="mUSDC"
+        winningSide={vault.winningSide === 1 ? "yes" : vault.winningSide === 2 ? "no" : null}
+      />
+      <LifecycleStepper state={lifecycle} />
       <div className="evidence-data">
-        pot {pot.toFixed(0)} mUSDC · YES {vault.yesTotal.toFixed(0)} / NO{" "}
-        {vault.noTotal.toFixed(0)} ·{" "}
         {vault.launched ? (
           resolved ? (
             <>
@@ -190,7 +221,7 @@ function VaultRow({ vault }: { vault: VaultRow }) {
           <span className="evidence-label">pinned at creation</span>
           verifier{" "}
           <strong>{validatorLabel(vault.binding.validatorProgram)}</strong> · claim
-          &ldquo;{claimLabel(vault.binding.statement)}&rdquo; · immutable on-chain
+          &ldquo;<ProofHashReveal value={claimLabel(vault.binding.statement)} />&rdquo; · immutable on-chain
           binding — no caller can substitute another verifier, config, or question
         </div>
       )}
@@ -198,7 +229,7 @@ function VaultRow({ vault }: { vault: VaultRow }) {
         <div className="evidence-receipt">
           <span className="evidence-label">decoded receipt</span>
           verifier {validatorLabel(vault.binding?.validatorProgram)}; claim &ldquo;
-          {claimLabel(proof.statement ?? "")}&rdquo;; verdict{" "}
+          <ProofHashReveal value={claimLabel(proof.statement ?? "")} />&rdquo;; verdict{" "}
           <strong className={(proof.outcome ?? "") === "yes" ? "evidence-yes" : "evidence-no"}>
             {(proof.outcome ?? "").toUpperCase()}
           </strong>
@@ -266,8 +297,12 @@ export default function PmammPage() {
     <main className="app-shell">
       <div className="keystone-page">
         <section className="keystone-receipts" aria-label="Proof-gated pm-AMM vaults">
+          <nav className="st-breadcrumb" aria-label="Breadcrumb">
+            <Link href="/">Desk</Link> <span aria-hidden="true">/</span>{" "}
+            <Link href="/markets">Fixtures</Link> <span aria-hidden="true">/</span>{" "}
+            <span aria-current="page">Vaults</span>
+          </nav>
           <div className="keystone-receipts-head">
-            <p className="eyebrow">Settlement infrastructure · the week&apos;s build</p>
             <h1>Vaults only a proof can resolve</h1>
           </div>
 

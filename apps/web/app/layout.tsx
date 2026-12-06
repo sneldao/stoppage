@@ -8,7 +8,9 @@ import { AppMonitors } from "@/components/AppMonitors";
 import { LivePnLStrip } from "@/components/LivePnLStrip";
 import { ActivitySurfaces } from "@/components/ActivitySurfaces";
 import { OddsMovementAlerts } from "@/components/OddsMovementAlerts";
+import { StadiumDial } from "@/components/StadiumDial";
 import "./globals.css";
+import "./design-system.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://stoppage.sportwarren.com"),
@@ -75,6 +77,7 @@ export default function RootLayout({
           <ChainMonitor />
           <AppMonitors />
           <InstrumentNav />
+          <StadiumDial />
           <LivePnLStrip />
           <RouteFrame>{children}</RouteFrame>
           <ActivitySurfaces />

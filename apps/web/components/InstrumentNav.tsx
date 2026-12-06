@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useSessionKey } from "@/lib/session-key/useSessionKey";
 import { useStoppageStore, computeHistoryStats } from "@/store";
 import { getMatchSoundsEnabled, setMatchSoundsEnabled } from "@/components/LiveMatchBar";
@@ -15,15 +15,14 @@ const WalletMultiButton = dynamic(
 );
 
 const primaryRoutes = [
-  { href: "/", label: "Home", title: "Live desk — featured match and open markets" },
-  { href: "/match", label: "Match room", title: "Scoreboard and every market for a match" },
-  { href: "/markets", label: "Markets", title: "All markets, grouped by match" },
-  { href: "/positions", label: "Positions", title: "Your open bets and history" },
+  { href: "/", label: "Desk", title: "Home desk — featured fixture and live protocol stats" },
+  { href: "/markets", label: "Fixtures", title: "Every fixture and market, grouped by match" },
+  { href: "/pmamm", label: "Vaults", title: "Proof-gated pm-AMM Bet Vaults — the live integration" },
+  { href: "/receipts", label: "Receipts", title: "Every proof-gated settlement — the cumulative track record" },
 ];
 
-const secondaryRoutes = [
-  { href: "/receipts", label: "Receipts", title: "Every proof-gated settlement — the cumulative track record" },
-  { href: "/pmamm", label: "pm-AMM", title: "Proof-gated resolution for pm-AMM Bet Vaults — the live integration" },
+const moreRoutes = [
+  { href: "/match", label: "Match room", title: "Scoreboard and every market for a match" },
   { href: "/calibration", label: "Calibration", title: "Model pricing calibration" },
   { href: "/operators", label: "Operators", title: "Validator integration for operators" },
   { href: "/tactics", label: "Gaffer", title: "Watch Jev manage the last ten minutes — simulated passage, every decision live" },
@@ -44,14 +43,14 @@ function NavRouteLink({
   label,
   title,
   active,
-  secondary,
+  badge,
   onBusy,
 }: {
   href: string;
   label: string;
   title: string;
   active: boolean;
-  secondary?: boolean;
+  badge?: number;
   onBusy: (busy: boolean) => void;
 }) {
   const router = useRouter();
@@ -81,7 +80,7 @@ function NavRouteLink({
 
   return (
     <Link
-      className={`nav-route ${secondary ? "nav-route--secondary" : ""} ${active ? "active" : ""} ${busy ? "nav-route--navigating" : ""}`}
+      className={`nav-route ${active ? "active" : ""} ${busy ? "nav-route--navigating" : ""}`}
       href={href}
       title={title}
       aria-current={active ? "page" : undefined}
@@ -94,8 +93,63 @@ function NavRouteLink({
         });
       }}
     >
-      {label}
+      <span className="st-roll-link">
+        <span className="st-roll-link__inner" data-label={label}>{label}</span>
+      </span>
+      {badge != null && badge > 0 && (
+        <span className="nav-positions-badge" aria-label={`${badge} open positions`}>{badge}</span>
+      )}
     </Link>
+  );
+}
+
+/** Compact utility menu — deep links that don't earn a top-level slot. */
+function MoreMenu() {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => { setOpen(false); }, [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("touchstart", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("touchstart", onPointer);
+    };
+  }, [open]);
+
+  return (
+    <span className="st-nav-more" ref={rootRef}>
+      <button
+        type="button"
+        className="st-nav-more__button"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        More ▾
+      </button>
+      {open && (
+        <span className="st-nav-more__menu" role="menu">
+          {moreRoutes.map((route) => (
+            <Link key={route.href} href={route.href} role="menuitem" title={route.title}>
+              {route.label}
+            </Link>
+          ))}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -104,8 +158,18 @@ export function InstrumentNav() {
   const { state } = useSessionKey();
   const history = useStoppageStore((s) => s.history);
   const feedState = useStoppageStore((s) => s.feedState);
+  const positions = useStoppageStore((s) => s.positions);
+  const markets = useStoppageStore((s) => s.markets);
   const stats = useMemo(() => computeHistoryStats(history), [history]);
   const isHotStreak = stats.currentStreak >= 3;
+
+  const openPositions = useMemo(
+    () =>
+      Object.values(positions).filter(
+        (p) => p.amountLamports > 0 && markets[p.marketId]?.status !== "settled" && markets[p.marketId]?.status !== "void"
+      ).length,
+    [positions, markets]
+  );
 
   // Header-level progress bar: any route link busy → bar animates.
   const [anyBusy, setAnyBusy] = useState(false);
@@ -147,17 +211,15 @@ export function InstrumentNav() {
             />
           );
         })}
-        {secondaryRoutes.map((route) => (
-          <NavRouteLink
-            key={route.href}
-            href={route.href}
-            label={route.label}
-            title={route.title}
-            active={pathname.startsWith(route.href)}
-            secondary
-            onBusy={setAnyBusy}
-          />
-        ))}
+        <NavRouteLink
+          href="/positions"
+          label="Positions"
+          title="Your open calls and history"
+          active={pathname.startsWith("/positions")}
+          badge={openPositions}
+          onBusy={setAnyBusy}
+        />
+        <MoreMenu />
       </nav>
       <div className="nav-right-cluster">
         <span className={`nav-feed nav-feed--${feedState}`} title={`On-chain feed: ${feedLabel.toLowerCase()}`}>

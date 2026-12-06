@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { impliedProbability, type Market } from "@stoppage/sdk";
 import { useMarkets } from "@/lib/markets/useMarkets";
@@ -33,6 +33,80 @@ import { isAttestMatchId } from "@/lib/match/attest";
 import { isFixtureGatedMarket, useBettingGate } from "@/lib/match/useBettingGate";
 import { useMatchRoomReplay } from "@/lib/replay/useMatchRoomReplay";
 import { snapshotIsFresh, type LiveMatchSnapshot } from "@/lib/match/types";
+import { usePmammVaults } from "@/lib/pmamm/usePmammVaults";
+import { buildUnifiedFixtures, type UnifiedFixture } from "@/lib/fixtures/unified";
+import { PotSplitBar } from "@/components/design/PotSplitBar";
+import { LifecycleStepper } from "@/components/design/LifecycleStepper";
+
+const VAULT_STATE_PILL: Record<UnifiedFixture["state"], { cls: string; label: string }> = {
+  live: { cls: "st-pill--live", label: "Live" },
+  committing: { cls: "st-pill--committing", label: "Committing" },
+  upcoming: { cls: "st-pill--upcoming", label: "Upcoming" },
+  settling: { cls: "st-pill--settling", label: "Settling" },
+  settled: { cls: "st-pill--settled", label: "Settled" },
+};
+
+function vaultCountdown(targetMs: number | null): string {
+  if (!targetMs) return "";
+  const diff = targetMs - Date.now();
+  if (diff <= 0) return "now";
+  const s = Math.floor(diff / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${sec}s`;
+  return `${sec}s`;
+}
+
+function VaultClock({ targetMs }: { targetMs: number }) {
+  const [label, setLabel] = useState(() => vaultCountdown(targetMs));
+  useEffect(() => {
+    const id = window.setInterval(() => setLabel(vaultCountdown(targetMs)), 1000);
+    return () => window.clearInterval(id);
+  }, [targetMs]);
+  return <strong className="st-tabular">{label}</strong>;
+}
+
+/** pm-AMM vault stage — keeps the room alive when no fixture is in play. */
+function VaultStage({ fixture }: { fixture: UnifiedFixture }) {
+  const pill = VAULT_STATE_PILL[fixture.state];
+  const countdownTarget = fixture.state === "committing" ? fixture.commitEndMs : fixture.kickoffMs;
+  const countdownLabel = fixture.state === "committing" ? "Commits close in" : fixture.state === "upcoming" ? "Kicks off in" : fixture.state === "live" ? "Market ends in" : null;
+  return (
+    <article className="st-card st-card--hero st-fixture" aria-label="Featured proof-gated vault">
+      <div className="st-fixture-meta">
+        <span className={`st-pill ${pill.cls}`}>{pill.label}</span>
+        <span className="st-pill st-pill--verifier">
+          {fixture.validatorLabel.includes("Operator") ? "Operator Attested" : fixture.validatorLabel.includes("Bound verifier") ? "Bound Verifier" : "TxLINE Merkle"}
+        </span>
+        <span className="st-fixture-venue">
+          {fixture.competition ? `${fixture.competition} · ` : ""}pm-AMM
+        </span>
+      </div>
+      <div>
+        <h3 className="st-fixture-title">{fixture.title}</h3>
+        <p className="st-fixture-question">{fixture.question}</p>
+      </div>
+      {countdownLabel && countdownTarget ? (
+        <div className="st-fixture-clock">
+          {countdownLabel} <VaultClock targetMs={countdownTarget} />
+        </div>
+      ) : fixture.state === "settling" ? (
+        <div className="st-fixture-clock">Full time · awaiting proof anchor</div>
+      ) : null}
+      <PotSplitBar yes={fixture.yesAmount} no={fixture.noAmount} unit={fixture.unit} winningSide={fixture.winningSide} />
+      <LifecycleStepper state={fixture.state} />
+      <div className="st-fixture-cta">
+        <Link href="/pmamm" className="st-btn st-btn--primary">
+          Commit YES / NO on pm-AMM →
+        </Link>
+      </div>
+    </article>
+  );
+}
 
 function MatchRoomContent() {
   const searchParams = useSearchParams();
@@ -42,6 +116,7 @@ function MatchRoomContent() {
   const positions = useStoppageStore((state) => state.positions);
   const feed = useStoppageStore((state) => state.feed);
   const { fixtures } = useFixtures();
+  const { vaults } = usePmammVaults();
   const [replaySnapshot, setReplaySnapshot] = useState<LiveMatchSnapshot | null>(null);
   const replayStatus = useStoppageStore((state) => state.replayStatus);
 
@@ -105,6 +180,20 @@ function MatchRoomContent() {
   const attestSnapshot = attest?.snapshot ?? null;
 
   const live = isFixtureLive(fixture) || attestInPlay;
+
+  // pm-AMM vault fixtures — when no TxLINE match is in play and nothing was
+  // explicitly requested, the nearest active vault keeps the room alive.
+  const vaultFocus = useMemo(() => {
+    if (requestedMatchId) return null;
+    const list = buildUnifiedFixtures({
+      vaults,
+      markets: [],
+      fixtures,
+      attestByMatchId: attestList.byMatchId,
+      nowMs: Date.now(),
+    });
+    return list.find((f) => f.state !== "settled") ?? null;
+  }, [requestedMatchId, vaults, fixtures, attestList.byMatchId]);
   // Only auto-replay when there's genuinely no match context to focus — a
   // scheduled (or live) real match shows its own board, not a replay.
   const deadTime = !live && !fixture && !attestFixture && !requestedMatchId;
@@ -247,16 +336,25 @@ function MatchRoomContent() {
             <p className="eyebrow">Match room</p>
             {/* Never dump a raw market/feed id here — price and custom markets
                 live behind the picker's summary link instead. */}
-            <h1>{effectiveFixture ? `${effectiveFixture.Participant1} v ${effectiveFixture.Participant2}` : "Waiting for the next match"}</h1>
+            <h1>{effectiveFixture ? `${effectiveFixture.Participant1} v ${effectiveFixture.Participant2}` : vaultFocus ? vaultFocus.title : "Waiting for the next match"}</h1>
           </div>
-          <Link href="/markets" className="explorer-back">Markets <span>→</span></Link>
+          <Link href="/markets" className="explorer-back st-header-link">Fixtures <span>→</span></Link>
         </header>
 
         <MatchFixturePicker fixtures={fixtures} matchIds={matchIds} selectedMatchId={selectedMatchId} attestByMatchId={attestList.byMatchId} />
         <ReminderWatcher fixtures={fixtures} />
 
-        <section className="control-scoreboard" aria-label="Live match scoreboard">
-          {isPropMatchId(selectedMatchId) ? (
+        {/* display:contents when the vault stage renders — the hero card is
+            already the frame; a .control-scoreboard box would double it. */}
+        <section
+          className={vaultFocus && !live && !isReplay ? "st-vault-stage" : "control-scoreboard"}
+          aria-label={vaultFocus && !live && !isReplay ? "Featured vault scoreboard" : "Live match scoreboard"}
+        >
+          {vaultFocus && !live && !isReplay ? (
+            /* No fixture in play and nothing explicitly requested — the
+               pm-AMM vault IS the matchday stage. Never a dead room. */
+            <VaultStage fixture={vaultFocus} />
+          ) : isPropMatchId(selectedMatchId) ? (
             /* Operator prop rooms have no fixture and no feed — say so
                plainly instead of falling through to "TxLINE" + an empty
                scoreboard. The desk's attestor IS the evidence source. */

@@ -1,25 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { useEffect, useMemo, useState } from "react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
 import { impliedProbability, type Market, type Position } from "@stoppage/sdk";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useMyPositions } from "@/lib/markets/useMyPositions";
 import { useStoppageStore } from "@/store";
 import { formatSol as SOL, formatMarketQuestion, isPropMatchId } from "@/lib/format";
+import { useFixtures } from "@/lib/match/useFixtures";
+import { useAttestEvents } from "@/lib/match/useAttestEvents";
+import { usePmammVaults, type PmammVaultRow } from "@/lib/pmamm/usePmammVaults";
+import {
+  fetchVaultPosition,
+  loadBurner,
+  type VaultPosition,
+} from "@/lib/pmamm-trade";
 import { StatsPanel } from "@/components/StatsPanel";
 import { PositionHistory } from "@/components/PositionHistory";
 import { MatchPulse } from "@/components/MatchPulse";
 import { PositionsEmptyState } from "@/components/PositionsEmptyState";
 import { OddsNumber } from "@/components/OddsNumber";
 import { OddsSparkline } from "@/components/OddsSparkline";
-import dynamic from "next/dynamic";
-
-const SpinningGrooves = dynamic(
-  () => import("@/components/SpinningGrooves").then((m) => m.SpinningGrooves),
-  { ssr: false }
-);
 
 function positionPayout(market: Market, position: Position): number {
   if (position.side === "yes") {
@@ -34,7 +37,7 @@ function positionPayout(market: Market, position: Position): number {
   return position.amountLamports + Math.floor((position.amountLamports * oppPool) / yourPool);
 }
 
-function OpenPositionCard({ market, position }: { market: Market; position: Position }) {
+function OpenPositionCard({ market, position, matchTitle }: { market: Market; position: Position; matchTitle: string | null }) {
   const odds = impliedProbability(market);
   const potentialReturn = positionPayout(market, position);
   const isSettling = market.status === "awaiting_settlement";
@@ -46,9 +49,9 @@ function OpenPositionCard({ market, position }: { market: Market; position: Posi
           {position.side.toUpperCase()}
         </span>
         <div className="open-position-card-meta">
-          <h2>{formatMarketQuestion(market.predicate)}</h2>
+          <h2>{matchTitle ?? formatMarketQuestion(market.predicate)}</h2>
           <p>
-            {isPropMatchId(String(market.predicate.matchId)) ? "Prop" : "Match"} {market.predicate.matchId} · {market.status.replace("_", " ")}
+            {matchTitle ? formatMarketQuestion(market.predicate) : `${isPropMatchId(String(market.predicate.matchId)) ? "Prop" : "Match"} ${market.predicate.matchId}`} · {market.status.replace("_", " ")}
             {isSettling && <span className="open-position-card-settling"> · settling</span>}
           </p>
         </div>
@@ -83,12 +86,109 @@ function OpenPositionCard({ market, position }: { market: Market; position: Posi
   );
 }
 
+function VaultPositionRow({ vault, pos }: { vault: PmammVaultRow; pos: VaultPosition }) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const state =
+    vault.winningSide !== 0
+      ? "settled"
+      : vault.launched && nowSec < vault.marketEndTs
+        ? "live"
+        : vault.launched
+          ? "settling"
+          : nowSec < vault.commitEndTs
+            ? "committing"
+            : "settling";
+  const pill: Record<string, string> = {
+    live: "st-pill--live",
+    committing: "st-pill--committing",
+    settling: "st-pill--settling",
+    settled: "st-pill--settled",
+  };
+  return (
+    <div className="st-card st-card--evidence keystone-receipt-row evidence-row">
+      <div className="st-fixture-meta">
+        <span className={`st-pill ${pill[state]}`}>
+          {state === "settled" ? "Settled" : state[0].toUpperCase() + state.slice(1)}
+        </span>
+        <span className="st-fixture-venue">pm-AMM</span>
+      </div>
+      <strong className="evidence-title st-fixture-title">{vault.name}</strong>
+      <div className="evidence-data st-tabular">
+        committed {pos.yesAmount.toFixed(0)} YES · {pos.noAmount.toFixed(0)} NO mUSDC
+        {vault.winningSide !== 0 && (
+          <>
+            {" "}· resolved{" "}
+            <strong className={vault.winningSide === 1 ? "evidence-yes" : "evidence-no"}>
+              {vault.winningSide === 1 ? "YES" : "NO"}
+            </strong>
+          </>
+        )}
+      </div>
+      <div className="receipts-row-actions evidence-actions">
+        <Link href="/pmamm">Manage / claim on Vaults →</Link>
+      </div>
+    </div>
+  );
+}
+
 export default function PositionsPage() {
   useMarkets();
   useMyPositions();
+  const { connection } = useConnection();
   const { publicKey } = useWallet();
   const positions = useStoppageStore((s) => s.positions);
   const markets = useStoppageStore((s) => s.markets);
+  const { fixtures } = useFixtures();
+  const { byMatchId: attestByMatchId } = useAttestEvents();
+  const { vaults } = usePmammVaults();
+  const [burnerPk, setBurnerPk] = useState<PublicKey | null>(null);
+  const [vaultPositions, setVaultPositions] = useState<Record<string, VaultPosition>>({});
+
+  // Restore any burner key so pm-AMM commits made without a wallet show up.
+  useEffect(() => {
+    setBurnerPk(loadBurner()?.publicKey ?? null);
+  }, []);
+
+  const activeOwner = publicKey ?? burnerPk;
+
+  useEffect(() => {
+    if (!activeOwner || vaults.length === 0) {
+      setVaultPositions({});
+      return;
+    }
+    let live = true;
+    void Promise.all(
+      vaults.map(async (v) => {
+        try {
+          const pos = await fetchVaultPosition(connection, activeOwner, new PublicKey(v.vaultPda));
+          return [v.vaultPda, pos] as const;
+        } catch {
+          return null;
+        }
+      })
+    ).then((rows) => {
+      if (!live) return;
+      const out: Record<string, VaultPosition> = {};
+      for (const r of rows) {
+        if (r && r[1].exists && (r[1].yesAmount > 0 || r[1].noAmount > 0)) out[r[0]] = r[1];
+      }
+      setVaultPositions(out);
+    });
+    return () => {
+      live = false;
+    };
+  }, [connection, activeOwner, vaults]);
+
+  const myVaults = vaults.filter((v) => vaultPositions[v.vaultPda]);
+
+  const matchTitleFor = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of fixtures) map.set(f.matchId, `${f.Participant1} v ${f.Participant2}`);
+    for (const [id, a] of attestByMatchId) {
+      if (!map.has(id)) map.set(id, `${a.homeTeam} v ${a.awayTeam}`);
+    }
+    return (matchId: string) => map.get(matchId) ?? null;
+  }, [fixtures, attestByMatchId]);
 
   const open = useMemo(() => {
     if (!publicKey) return [];
@@ -129,12 +229,25 @@ export default function PositionsPage() {
 
         <div className="positions-body">
           <div className="positions-list-col">
+            {myVaults.length > 0 && (
+              <section aria-label="pm-AMM vault positions">
+                <h2 className="st-section-title">pm-AMM vault positions</h2>
+                {myVaults.map((v) => (
+                  <VaultPositionRow key={v.vaultId} vault={v} pos={vaultPositions[v.vaultPda]} />
+                ))}
+              </section>
+            )}
             {open.length === 0 ? (
-              publicKey ? <PositionsEmptyState /> : <PositionsTeaser />
+              publicKey || burnerPk ? <PositionsEmptyState /> : <PositionsTeaser />
             ) : (
               <div className="open-positions-grid">
                 {open.map(({ market, position }) => (
-                  <OpenPositionCard key={positionKey(position)} market={market} position={position} />
+                  <OpenPositionCard
+                    key={positionKey(position)}
+                    market={market}
+                    position={position}
+                    matchTitle={matchTitleFor(String(market.predicate.matchId))}
+                  />
                 ))}
               </div>
             )}
@@ -156,10 +269,7 @@ function positionKey(p: Pick<Position, "marketId" | "owner">) {
 
 function PositionsTeaser() {
   return (
-    <section className="positions-tease-hero" aria-label="What to expect">
-      <div className="positions-tease-grooves" aria-hidden="true">
-        <SpinningGrooves size={260} rings={4} color="var(--blue)" counterRotate speed={0.5} />
-      </div>
+    <section className="st-card positions-tease-hero" aria-label="What to expect">
       <h3>Your positions live here.</h3>
       <p>
         Once you place a bet, this page becomes your personal dashboard: every open call,
@@ -182,9 +292,14 @@ function PositionsTeaser() {
           <small>Track stake, odds, and potential return until settlement.</small>
         </div>
       </div>
-      <Link href="/markets" className="positions-tease-cta">
-        Browse live markets <span>→</span>
-      </Link>
+      <div className="positions-tease-ctas">
+        <Link href="/markets" className="st-btn st-btn--primary">
+          Browse fixtures →
+        </Link>
+        <Link href="/pmamm" className="st-btn st-btn--ghost">
+          Try a live vault in 60s →
+        </Link>
+      </div>
     </section>
   );
 }
