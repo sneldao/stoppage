@@ -20,12 +20,22 @@
  */
 
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, clusterApiUrl } from "@solana/web3.js";
+import {
+  createAssociatedTokenAccountInstruction,
+  createTransferInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 
 const FAUCET_URL =
   process.env.PMAMM_FAUCET_URL ?? "https://pm-amm-devnet.vercel.app/api/faucet";
 
 const DRIP_LAMPORTS = 20_000_000; // 0.02 SOL
 const DRIP_THRESHOLD = 5_000_000; // top up only below 0.005 SOL
+
+/** devnet mock USDC — the pm-AMM collateral mint. */
+const MUSDC_MINT = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
+const MUSDC_RESERVE_DRIP = 50; // per visitor, when the official faucet is down
+const MUSDC_RESERVE_THRESHOLD = 25; // only if the recipient is below this
 
 function dripKeypair(): { kp: Keypair | null; problem?: string } {
   const raw = process.env.PMAMM_DRIP_SECRET;
@@ -92,6 +102,47 @@ async function topUpSol(address: string): Promise<{ dripped: boolean; sig?: stri
   }
 }
 
+/**
+ * mUSDC reserve drip — the judge-path insurance policy. The official
+ * faucet mints 1,000 mUSDC per wallet but runs on a daily cap that
+ * hackathon traffic exhausts; when it is down, a visitor with no mUSDC
+ * cannot commit at all and the demo is dead. The drip wallet carries a
+ * stockpile of valueless devnet mUSDC and hands out 50 — enough for
+ * several commits across both live vaults. Per-recipient balance is
+ * checked on-chain: anyone already holding 25+ is served by their own
+ * balance, so one wallet can't drain the reserve a drip at a time.
+ */
+async function dripMusdcReserve(
+  address: string
+): Promise<{ dripped: boolean; amount?: number; sig?: string; error?: string }> {
+  const { kp, problem } = dripKeypair();
+  if (!kp) return { dripped: false, error: problem };
+  const conn = new Connection(rpcUrl(), "confirmed");
+  const to = new PublicKey(address);
+  try {
+    const toAta = getAssociatedTokenAddressSync(MUSDC_MINT, to);
+    const existing = await conn.getTokenAccountBalance(toAta).catch(() => null);
+    if (existing && (existing.value.uiAmount ?? 0) >= MUSDC_RESERVE_THRESHOLD) {
+      return { dripped: false };
+    }
+    const fromAta = getAssociatedTokenAddressSync(MUSDC_MINT, kp.publicKey);
+    const tx = new Transaction();
+    if (!existing) {
+      tx.add(createAssociatedTokenAccountInstruction(kp.publicKey, toAta, to, MUSDC_MINT));
+    }
+    tx.add(createTransferInstruction(fromAta, toAta, kp.publicKey, MUSDC_RESERVE_DRIP * 1_000_000));
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+    tx.recentBlockhash = blockhash;
+    tx.feePayer = kp.publicKey;
+    tx.sign(kp);
+    const sig = await conn.sendRawTransaction(tx.serialize());
+    await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+    return { dripped: true, amount: MUSDC_RESERVE_DRIP, sig };
+  } catch (e) {
+    return { dripped: false, error: e instanceof Error ? e.message : "reserve drip failed" };
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const { address } = await req.json();
@@ -116,8 +167,25 @@ export async function POST(req: Request) {
       body = { raw: text };
     }
     if (!res.ok) {
+      // Official faucet down or capped — the reserve keeps the demo alive.
+      const reserve = await dripMusdcReserve(address);
+      if (reserve.dripped) {
+        return Response.json({
+          ok: true,
+          result: { ok: true, amount: reserve.amount, source: "stoppage-reserve", signature: reserve.sig },
+          sol,
+        });
+      }
+      if (!reserve.error) {
+        // Recipient already holds enough — not an error, just nothing to do.
+        return Response.json({
+          ok: true,
+          result: { ok: true, amount: 0, source: "own-balance" },
+          sol,
+        });
+      }
       return Response.json(
-        { ok: false, error: `faucet ${res.status}`, detail: body, sol },
+        { ok: false, error: `faucet ${res.status}`, detail: body, sol, reserve },
         { status: res.status === 429 ? 429 : 502 }
       );
     }
