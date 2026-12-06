@@ -13,7 +13,8 @@
  * checked on-chain, so a funded wallet never re-drips.
  *
  * Env: PMAMM_DRIP_SECRET — JSON byte array of the drip keypair secret
- * (devnet-only key, never reused for anything else). Unset = no top-up.
+ * (devnet-only key, never reused for anything else). Optional fallback:
+ * the primary top-up path is devnet requestAirdrop, which needs no key.
  *
  * Body: { "address": "<base58 pubkey>" }
  */
@@ -42,14 +43,38 @@ function rpcUrl(): string {
   return clusterApiUrl("devnet");
 }
 
+/**
+ * SOL top-up, two independent paths so no single misconfiguration
+ * strands a visitor:
+ *   1. devnet requestAirdrop — no key needed at all. Rate-limited per
+ *      requesting IP, but serverless egress IPs rotate widely, so it
+ *      works often enough at judging-week volumes.
+ *   2. the drip wallet (PMAMM_DRIP_SECRET) — reliable when configured.
+ */
 async function topUpSol(address: string): Promise<{ dripped: boolean; sig?: string; error?: string }> {
-  const kp = dripKeypair();
-  if (!kp) return { dripped: false, error: "drip not configured" };
+  const conn = new Connection(rpcUrl(), "confirmed");
+  const to = new PublicKey(address);
   try {
-    const conn = new Connection(rpcUrl(), "confirmed");
-    const to = new PublicKey(address);
     const balance = await conn.getBalance(to);
     if (balance >= DRIP_THRESHOLD) return { dripped: false };
+  } catch {
+    /* balance read failure shouldn't block the attempt */
+  }
+
+  // Path 1: devnet airdrop — works with zero configuration.
+  try {
+    const sig = await conn.requestAirdrop(to, DRIP_LAMPORTS);
+    // airdrops confirm slowly; don't block the response on finality
+    void conn.confirmTransaction(sig, "confirmed").catch(() => {});
+    return { dripped: true, sig };
+  } catch {
+    /* rate-limited or unsupported — fall through to the drip wallet */
+  }
+
+  // Path 2: the drip wallet, when configured.
+  const kp = dripKeypair();
+  if (!kp) return { dripped: false, error: "airdrop rate-limited; drip wallet not configured" };
+  try {
     const tx = new Transaction().add(
       SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports: DRIP_LAMPORTS })
     );
