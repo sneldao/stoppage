@@ -37,6 +37,7 @@ import { usePmammVaults } from "@/lib/pmamm/usePmammVaults";
 import { buildUnifiedFixtures, type UnifiedFixture } from "@/lib/fixtures/unified";
 import { PotSplitBar } from "@/components/design/PotSplitBar";
 import { LifecycleStepper } from "@/components/design/LifecycleStepper";
+import { usePmammSigner } from "@/components/PmammSignerProvider";
 
 const VAULT_STATE_PILL: Record<UnifiedFixture["state"], { cls: string; label: string }> = {
   live: { cls: "st-pill--live", label: "Live" },
@@ -72,6 +73,7 @@ function VaultClock({ targetMs }: { targetMs: number }) {
 
 /** pm-AMM vault stage — keeps the room alive when no fixture is in play. */
 function VaultStage({ fixture }: { fixture: UnifiedFixture }) {
+  const { openTradeDrawer } = usePmammSigner();
   const pill = VAULT_STATE_PILL[fixture.state];
   const countdownTarget = fixture.state === "committing" ? fixture.commitEndMs : fixture.kickoffMs;
   const countdownLabel = fixture.state === "committing" ? "Commits close in" : fixture.state === "upcoming" ? "Kicks off in" : fixture.state === "live" ? "Market ends in" : null;
@@ -100,9 +102,24 @@ function VaultStage({ fixture }: { fixture: UnifiedFixture }) {
       <PotSplitBar yes={fixture.yesAmount} no={fixture.noAmount} unit={fixture.unit} winningSide={fixture.winningSide} />
       <LifecycleStepper state={fixture.state} />
       <div className="st-fixture-cta">
-        <Link href="/pmamm" className="st-btn st-btn--primary">
-          Commit YES / NO on pm-AMM →
-        </Link>
+        {fixture.rawVault && fixture.state === "committing" ? (
+          <>
+            <button
+              type="button"
+              className="st-btn st-btn--primary"
+              onClick={() => openTradeDrawer(fixture.rawVault!.vaultId)}
+            >
+              Commit YES / NO on pm-AMM →
+            </button>
+            <Link href="/pmamm" className="st-fixture-cta-alt">
+              Vaults →
+            </Link>
+          </>
+        ) : (
+          <Link href="/pmamm" className="st-btn st-btn--primary">
+            Commit YES / NO on pm-AMM →
+          </Link>
+        )}
       </div>
     </article>
   );

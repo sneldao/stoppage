@@ -9,6 +9,9 @@ import { LivePnLStrip } from "@/components/LivePnLStrip";
 import { ActivitySurfaces } from "@/components/ActivitySurfaces";
 import { OddsMovementAlerts } from "@/components/OddsMovementAlerts";
 import { StadiumDial } from "@/components/StadiumDial";
+import { PmammSignerProvider } from "@/components/PmammSignerProvider";
+import { TradeDrawer } from "@/components/design/TradeDrawer";
+import { MobileTabBar } from "@/components/MobileTabBar";
 import "./globals.css";
 import "./design-system.css";
 
@@ -73,15 +76,19 @@ export default function RootLayout({
     <html lang="en">
       <body>
         <WalletContextProvider>
-          <ReferralInit />
-          <ChainMonitor />
-          <AppMonitors />
-          <InstrumentNav />
-          <StadiumDial />
-          <LivePnLStrip />
-          <RouteFrame>{children}</RouteFrame>
-          <ActivitySurfaces />
-          <OddsMovementAlerts />
+          <PmammSignerProvider>
+            <ReferralInit />
+            <ChainMonitor />
+            <AppMonitors />
+            <InstrumentNav />
+            <StadiumDial />
+            <LivePnLStrip />
+            <RouteFrame>{children}</RouteFrame>
+            <TradeDrawer />
+            <MobileTabBar />
+            <ActivitySurfaces />
+            <OddsMovementAlerts />
+          </PmammSignerProvider>
         </WalletContextProvider>
       </body>
     </html>

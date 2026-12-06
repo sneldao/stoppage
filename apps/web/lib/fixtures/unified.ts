@@ -199,10 +199,9 @@ export function buildUnifiedFixtures({
       unit: "SOL",
       seeded,
       hasHumanName,
-      // No unseeded market ever lands in a default view; settled raw-code
-      // markets stay (they're real receipts), everything else unresolved
-      // and empty is archive-only.
-      archived: !seeded || (!hasHumanName && state !== "settled"),
+      // No unseeded market ever lands in a default view, and no raw-code
+      // market (Match MON-CIN-…) either — archive-only via the toggle.
+      archived: !seeded || !hasHumanName,
       validatorLabel,
       verifierPinned: false,
       winningSide:

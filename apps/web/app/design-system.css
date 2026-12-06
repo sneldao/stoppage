@@ -92,6 +92,12 @@ a {
   font-size: 11px !important;
   letter-spacing: 0.04em !important;
 }
+.nav-wallet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
 .nav-wallet .wallet-adapter-button:hover {
   background-color: rgba(0, 255, 136, 0.08) !important;
   border-color: var(--lime) !important;
@@ -1035,5 +1041,661 @@ a {
   }
   .match-room-header .st-header-link span {
     font-size: 10px;
+  }
+}
+
+/* ── TradeDrawer: zero-hop commit surface ─────────────────────────── */
+.st-drawer-root {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.st-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 10, 22, 0.72);
+  backdrop-filter: blur(4px);
+  animation: st-drawer-fade 180ms ease-out;
+}
+.st-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 420px;
+  max-width: 100%;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-strong);
+  padding: 18px 20px calc(20px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: st-drawer-slide 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.st-drawer-grip {
+  display: none;
+}
+.st-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.st-drawer-close {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.st-drawer-close:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.st-drawer-title {
+  margin: 0;
+  font: 400 30px/1 "Instrument Serif", Georgia, serif;
+  color: var(--text-primary);
+}
+.st-drawer-question {
+  margin: -6px 0 0;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.st-drawer-binding {
+  margin: 0;
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+.st-drawer-tx {
+  margin: 0;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.st-drawer-tx a {
+  color: var(--lime);
+}
+.st-drawer-tx--done {
+  border-color: var(--border-live);
+  color: var(--text-primary);
+}
+.st-drawer-tx--error {
+  border-color: rgba(255, 122, 144, 0.45);
+  color: #ff9db0;
+}
+.st-drawer-balance {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.st-drawer-balance strong {
+  color: var(--text-primary);
+}
+.st-drawer-faucet {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 6px 10px;
+  min-height: 0;
+}
+.st-drawer-position {
+  margin: 0;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--lime);
+}
+.st-drawer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.st-drawer-actions .st-btn {
+  width: 100%;
+  min-height: 44px;
+}
+.st-chips {
+  display: flex;
+  gap: 8px;
+}
+.st-chip {
+  min-height: 44px;
+  flex: 1;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 12px "DM Mono", monospace;
+  cursor: pointer;
+}
+.st-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.st-chip.is-active {
+  border-color: var(--lime);
+  color: var(--lime);
+  background: rgba(0, 255, 136, 0.08);
+}
+.st-drawer-amount {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-drawer-amount input {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: 500 14px "DM Mono", monospace;
+  padding: 0 12px;
+}
+.st-drawer-amount input:focus {
+  border-color: var(--lime);
+  outline: none;
+}
+.st-drawer-amount span {
+  font: 500 11px "DM Mono", monospace;
+  color: var(--text-dim);
+}
+.st-drawer-commit {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.st-drawer-commit .st-btn {
+  min-height: 48px;
+}
+.st-drawer-note {
+  margin: 0;
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.st-drawer-footer-link {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+.st-drawer-footer-link:hover {
+  color: var(--lime);
+}
+@keyframes st-drawer-slide {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes st-drawer-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── Unified burner identity pill (header) ────────────────────────── */
+.st-nav-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-burner {
+  position: relative;
+  display: inline-block;
+}
+.st-burner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-live);
+  border-radius: 999px;
+  background: rgba(0, 255, 136, 0.08);
+  color: var(--lime);
+  font: 500 11px "DM Mono", monospace;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+.st-burner-pill:hover {
+  background: rgba(0, 255, 136, 0.14);
+}
+.st-burner-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 32px rgba(3, 7, 18, 0.6);
+}
+.st-burner-bal {
+  padding: 8px 10px;
+  font: 500 11px "DM Mono", monospace;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.st-burner-menu button {
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 11px "DM Mono", monospace;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.st-burner-menu button:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--lime);
+}
+.st-burner-menu .st-burner-menu-danger:hover {
+  color: #ff9db0;
+}
+.st-musdc-badge {
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font: 500 10px "DM Mono", monospace;
+}
+.st-burner-start {
+  display: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 10px "DM Mono", monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.st-burner-start:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+@media (min-width: 900px) {
+  .st-burner-start {
+    display: inline-block;
+  }
+}
+.st-more-mobile {
+  display: none;
+}
+.st-nav-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Mobile bottom tab bar ────────────────────────────────────────── */
+.st-tabbar {
+  display: none;
+}
+@media (max-width: 640px) {
+  /* Tab bar owns primary navigation — collapse the top header to one row */
+  .st-tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    display: flex;
+    height: calc(58px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: rgba(9, 16, 34, 0.96);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .st-tab {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 48px;
+    color: var(--text-dim);
+    text-decoration: none;
+  }
+  .st-tab::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 22%;
+    right: 22%;
+    height: 2px;
+    background: transparent;
+  }
+  .st-tab.is-active {
+    color: var(--lime);
+  }
+  .st-tab.is-active::before {
+    background: var(--lime);
+  }
+  .st-tab-icon {
+    position: relative;
+    display: inline-flex;
+  }
+  .st-tab-dot {
+    position: absolute;
+    top: -3px;
+    right: -6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--lime);
+  }
+  .st-tab-label {
+    font: 500 9px "DM Mono", monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* One crisp 56px top row: wordmark left · More ▾ + signer pill right */
+  .app-nav.instrument-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 56px;
+    padding: 0;
+  }
+  .st-nav-right {
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  .instrument-nav .nav-routes {
+    display: none;
+  }
+  .instrument-nav .nav-feed,
+  .instrument-nav .nav-sound-toggle {
+    display: none;
+  }
+  .st-more-mobile {
+    display: inline-flex;
+    align-items: center;
+  }
+  .st-more-mobile .st-nav-more__button {
+    font-size: 10px;
+    padding: 6px 8px;
+  }
+  /* Bottom bar replaces the global ticker entirely */
+  .global-ticker {
+    display: none !important;
+  }
+  .app-shell {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Drawer becomes a native bottom sheet on mobile */
+@media (max-width: 640px) {
+  .st-drawer {
+    inset: auto 0 0 0;
+    width: auto;
+    max-height: 88dvh;
+    border-left: 0;
+    border-top: 1px solid var(--border-strong);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    animation-name: st-drawer-rise;
+  }
+  .st-drawer-grip {
+    display: block;
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-strong);
+    margin: 0 auto 2px;
+    flex-shrink: 0;
+  }
+}
+@keyframes st-drawer-rise {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* Bottom ticker: the scrolling track clips to the right of the label */
+.global-ticker {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  background: rgba(9, 16, 34, 0.96);
+  border-top: 1px solid var(--border-subtle);
+}
+.global-ticker-label {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  padding: 0 14px;
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-subtle);
+}
+.global-ticker-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.global-ticker-viewport .global-ticker-track {
+  overflow: visible;
+}
+
+/* Shared PageShell: container, header row, lede */
+.st-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+.st-page-head {
+  margin-bottom: 18px;
+}
+.st-page-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.st-page-title {
+  margin: 0;
+  font-family: "Instrument Serif", serif;
+  font-weight: 400;
+  font-size: clamp(30px, 4.5vw, 44px);
+  line-height: 1.05;
+  color: var(--text-primary);
+}
+.st-page-action {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.st-page-lede {
+  margin: 10px 0 0;
+  max-width: 640px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+@media (max-width: 640px) {
+  .st-page {
+    padding: 16px 14px 32px;
+  }
+}
+
+/* Model quote strip when quotes exist — clean evidence card, no electric frame */
+.st-quote-strip {
+  padding: 0;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+/* cal-steps labels never collide with the step text */
+.cal-steps li b {
+  width: auto;
+  min-width: 28px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+
+/* /tactics — unify the retro gaffer stage onto the dark-navy system;
+   the pitch stays pitch-green as the focal field */
+.tactics {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.tactics-head h1 {
+  color: var(--text-primary);
+}
+.tactics-board {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+.tactics-minute {
+  color: var(--lime);
+}
+.tactics-script {
+  color: var(--text-dim);
+}
+.tactics-pitch-wrap,
+.tactics-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.tactics-card h2 {
+  color: var(--text-primary);
+}
+.tactics-attr {
+  color: var(--text-dim);
+}
+.tactics-situation {
+  color: var(--text-secondary);
+}
+.tactics-call {
+  border-color: var(--lime);
+  background: rgba(0, 255, 136, 0.07);
+  color: var(--lime);
+}
+.tactics-call-probs {
+  color: rgba(0, 255, 136, 0.6);
+}
+.tactics-feed {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.tactics-feed p {
+  color: var(--text-secondary);
+}
+.tactics-feed-latest {
+  color: var(--text-primary) !important;
+}
+.tactics-feed-idle {
+  color: var(--text-dim);
+}
+.tactics-fulltime {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+.tactics-fulltime h2 {
+  color: var(--text-primary);
+}
+.tactics-fulltime p {
+  color: var(--text-secondary);
+}
+
+/* Keystone hero: the still bleeds to the card edge, frame is a hairline */
+.keystone-hero-frame {
+  padding: 0;
+  overflow: hidden;
+  margin-bottom: 22px;
+}
+
+/* Market detail hero: the instrument lives inside a hairline st-card */
+.market-instrument-shell {
+  padding: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Zero-pool archive toggle on Receipts */
+.st-receipts-toggle {
+  margin: 10px 0;
+}
+
+/* Faucet becomes the primary CTA while a burner's balances are dry */
+.st-drawer-faucet-cta {
+  width: 100%;
+}
+
+/* Skeleton while the first vault fetch resolves (no card flash) */
+.st-skel {
+  display: inline-block;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
+  background-size: 200% 100%;
+  animation: st-skel-shimmer 1.4s linear infinite;
+}
+.st-skel--pill { width: 72px; height: 20px; }
+.st-skel--line { display: block; width: 70%; height: 1.1em; color: transparent; }
+.st-skel--bar { display: block; width: 100%; height: 6px; margin-top: 16px; }
+@keyframes st-skel-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+/* Quiet secondary link beside a primary card CTA */
+.st-fixture-cta {
+  align-items: center;
+}
+.st-fixture-cta-alt {
+  font: 500 10px "DM Mono", monospace;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  text-decoration: none;
+}
+.st-fixture-cta-alt:hover {
+  color: var(--lime);
+}
+
+/* Wallet button: one-line label inside the compact mobile header */
+@media (max-width: 640px) {
+  .nav-wallet .wallet-adapter-button {
+    font-size: 9px !important;
+    white-space: nowrap;
+    max-width: none;
+    height: 34px !important;
+    line-height: 34px !important;
+    padding: 0 12px;
   }
 }

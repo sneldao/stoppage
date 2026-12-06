@@ -76,8 +76,12 @@ export function formatMarketQuestion(
     // the prop itself, not the price-feed formatting.
     const parts = predicate.matchId.split(":");
     const hasProp = parts.length >= 4;
-    const prop = hasProp ? parts[1].replace(/_/g, " ") : null;
-    const slug = (hasProp ? parts[2] : parts[1]).replace(/-/g, " ");
+    const humanize = (s: string) => {
+      const t = s.replace(/_/g, " ").replace(/-/g, " ").trim();
+      return t.charAt(0).toUpperCase() + t.slice(1);
+    };
+    const prop = hasProp ? humanize(parts[1]) : null;
+    const slug = humanize(hasProp ? parts[2] : parts[1]);
     const threshold = Number(predicate.params.threshold ?? 0);
     return hasProp ? `${prop} over ${threshold} · ${slug}` : `${slug} over ${threshold}`;
   }

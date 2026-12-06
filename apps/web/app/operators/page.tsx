@@ -5,9 +5,8 @@ import { ModelQuoteStrip } from "@/components/ModelQuoteStrip";
 import { VerifyLatestQuote } from "@/components/VerifyLatestQuote";
 import { CodeBlock } from "@/components/CodeBlock";
 import { ValidatorRail } from "@/components/ValidatorRail";
-import { ElectricBorder } from "@/components/ElectricBorder";
 import { KeystoneBanner } from "@/components/KeystoneBanner";
-import { PagePulse } from "@/components/MatchPulse";
+import { PageShell } from "@/components/design/PageShell";
 import { useAllQuotes } from "@/lib/quotes/useAllQuotes";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useStoppageStore } from "@/store";
@@ -45,21 +44,18 @@ es.onmessage = (e) => {
 }`;
 
   return (
-    <main className="page-shell page-shell--field operators-page">
-      <PagePulse />
-      <div className="page-shell-content">
-        <ElectricBorder variant="lime" speed={0.7} displacement={18} active>
-          <ModelQuoteStrip quotes={quotes} streaming={streaming} hero />
-        </ElectricBorder>
-
-        <header className="page-head page-head--compact">
-          <p className="eyebrow">For operators · self-serve</p>
-          <h1>Hold the board.</h1>
-          <p className="page-lede page-lede--short">
-            Pin your own attestor, bring the market and the oracle. Funds move
-            on a bool — not a key.
-          </p>
-        </header>
+    <PageShell
+      title="Hold the board."
+      lede="Pin your own attestor, bring the market and the oracle. Funds move on a bool — not a key."
+      breadcrumb={[{ label: "Desk", href: "/" }, { label: "Operators" }]}
+      pulse
+    >
+      <div className="page-shell-content operators-page">
+        {quotes.length > 0 && (
+          <div className="st-card st-card--evidence st-quote-strip">
+            <ModelQuoteStrip quotes={quotes} streaming={streaming} hero />
+          </div>
+        )}
 
         <ol className="cal-steps" aria-label="What you get">
           <li><b>CPI</b> one byte back</li>
@@ -198,6 +194,6 @@ npx tsx scripts/operator-quickstart.ts`} />
           </div>
         </section>
       </div>
-    </main>
+    </PageShell>
   );
 }

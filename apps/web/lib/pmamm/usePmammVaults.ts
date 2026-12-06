@@ -92,5 +92,5 @@ export function usePmammVaults() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { vaults: vaults ?? [], loading: vaults === null };
+  return { vaults: vaults ?? [], loading: vaults === null, refreshVaults: fetchVaults };
 }

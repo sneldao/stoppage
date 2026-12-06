@@ -228,14 +228,16 @@ export function ActivitySurfaces() {
           onMouseLeave={() => { pausedRef.current = false; }}
         >
           <span className="global-ticker-label"><i className="live-dot" /> Live</span>
-          <div className="global-ticker-track" ref={trackRef}>
-            {Array.from({ length: copies }).map((_, i) => (
-              <TickerSet
-                key={i}
-                items={tickerItems}
-                measureRef={i === 0 ? (el) => { setElRef.current = el; } : undefined}
-              />
-            ))}
+          <div className="global-ticker-viewport">
+            <div className="global-ticker-track" ref={trackRef}>
+              {Array.from({ length: copies }).map((_, i) => (
+                <TickerSet
+                  key={i}
+                  items={tickerItems}
+                  measureRef={i === 0 ? (el) => { setElRef.current = el; } : undefined}
+                />
+              ))}
+            </div>
           </div>
         </div>
       )}

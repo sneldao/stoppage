@@ -64,7 +64,7 @@ export default function Home() {
   const { markets } = useMarkets();
   const { fixtures } = useFixtures();
   const { byMatchId } = useAttestEvents();
-  const { vaults } = usePmammVaults();
+  const { vaults, loading: vaultsLoading } = usePmammVaults();
   const { stats: receiptStats, latest: latestReceipt } = useReceiptStats();
 
   const unifiedFixtures = useMemo(
@@ -79,8 +79,22 @@ export default function Home() {
     [vaults, markets, fixtures, byMatchId]
   );
 
-  const hero = unifiedFixtures.find((f) => f.state !== "settled") ?? unifiedFixtures[0] ?? null;
-  const desk = unifiedFixtures.filter((f) => f.id !== hero?.id).slice(0, 3);
+  // While the first vault fetch is in flight there may be no live fixture
+  // yet — the hero shows a skeleton rather than a stale settled card.
+  const heroPending = vaultsLoading && vaults.length === 0;
+  const hero = heroPending
+    ? null
+    : unifiedFixtures.find((f) => f.state !== "settled") ?? unifiedFixtures[0] ?? null;
+  // Desk cards prefer active vault fixtures and funded markets — never a
+  // 0.00 SOL pool or a raw-code prop.
+  const desk = unifiedFixtures
+    .filter(
+      (f) =>
+        f.id !== hero?.id &&
+        (f.venue === "pmamm" || f.yesAmount + f.noAmount > 0)
+    )
+    .sort((a, b) => (a.venue === "pmamm" ? 0 : 1) - (b.venue === "pmamm" ? 0 : 1))
+    .slice(0, 3);
   const settledFixtures = unifiedFixtures.filter((f) => f.state === "settled");
   const latestProof = settledFixtures[0] ?? null;
 
@@ -121,7 +135,19 @@ export default function Home() {
         </div>
 
         <div className="st-home-stage">
-          {hero ? (
+          {heroPending ? (
+            <article className="st-card st-card--hero st-fixture st-home-skeleton" aria-busy="true">
+              <div className="st-fixture-meta">
+                <span className="st-skel st-skel--pill" />
+                <span className="st-skel st-skel--pill" />
+              </div>
+              <div>
+                <h3 className="st-fixture-title st-skel st-skel--line">Reading live vaults…</h3>
+                <p className="st-fixture-question">Fetching proof-gated markets from devnet.</p>
+              </div>
+              <div className="st-skel st-skel--bar" />
+            </article>
+          ) : hero ? (
             <FixtureCard fixture={hero} variant="hero" />
           ) : (
             <article className="st-card st-card--hero st-fixture">

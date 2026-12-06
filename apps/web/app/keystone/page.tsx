@@ -21,7 +21,6 @@ import {
   nextKeystoneTimes,
 } from "@/lib/campaign/keystone";
 import { MatchPulse } from "@/components/MatchPulse";
-import { ElectricBorder } from "@/components/ElectricBorder";
 
 /**
  * /keystone — the proof story + the next milestone.
@@ -157,7 +156,7 @@ export default function KeystonePage() {
         <MatchPulse live={false} signalVersion={0} lastSignalType={null} className="match-pulse match-pulse--keystone" />
 
         {/* Chapter 1 — the proof held */}
-        <ElectricBorder variant="lime" speed={0.8} displacement={24} active>
+        <div className="st-card st-card--hero keystone-hero-frame">
           <div className="keystone-hero">
             {/* eslint-disable-next-line @next/next/no-img-element -- campaign still */}
             <img className="keystone-hero-still" src="/campaign/receipt-hero.jpg" alt="" />
@@ -167,7 +166,7 @@ export default function KeystonePage() {
             <p className="keystone-hero-score">Outcome {KEYSTONE_OUTCOME.txline.outcome} · {KEYSTONE_OUTCOME.txline.verifications} verification · one tx</p>
             <p className="keystone-lede">{KEYSTONE_OUTCOME.txline.note}</p>
           </div>
-        </ElectricBorder>
+        </div>
 
         {/* Chapter 1 — the receipts */}
         <section className="keystone-receipts" aria-label="Aug 15 settlement receipts">
@@ -209,7 +208,7 @@ export default function KeystonePage() {
         </section>
 
         {/* Chapter 2 — the next keystone */}
-        <ElectricBorder variant="lime" speed={0.8} displacement={24} active>
+        <div className="st-card st-card--hero keystone-hero-frame">
           <div className="keystone-hero">
             {/* eslint-disable-next-line @next/next/no-img-element -- campaign still */}
             <img className="keystone-hero-still" src="/campaign/invite-hero.jpg" alt="" />
@@ -238,7 +237,7 @@ export default function KeystonePage() {
                 : `Open the ${NEXT_KEYSTONE.homeTeam} v ${NEXT_KEYSTONE.awayTeam} slip ↗`}
             </Link>
           </div>
-        </ElectricBorder>
+        </div>
 
         {/* Chapter 2 — the receipts (filled on settlement) */}
         {nextSettled && (

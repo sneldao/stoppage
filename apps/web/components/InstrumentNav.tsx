@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useSessionKey } from "@/lib/session-key/useSessionKey";
+import { usePmammSigner } from "@/components/PmammSignerProvider";
 import { useStoppageStore, computeHistoryStats } from "@/store";
 import { getMatchSoundsEnabled, setMatchSoundsEnabled } from "@/components/LiveMatchBar";
 import { formatSessionCountdown } from "@/lib/format";
@@ -153,6 +154,123 @@ function MoreMenu() {
   );
 }
 
+function short(base58: string): string {
+  return `${base58.slice(0, 4)}…${base58.slice(-4)}`;
+}
+
+/** Unified wallet/burner identity — replaces a bare Select Wallet with the
+ * actual signer state: a lime burner pill with popover, or the real wallet
+ * button with an mUSDC badge. */
+function SignerSlot() {
+  const {
+    handle,
+    owner,
+    musdc,
+    sol,
+    busyKey,
+    startBurner,
+    discardBurner,
+    openWalletModal,
+    requestFaucet,
+  } = usePmammSigner();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("touchstart", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("touchstart", onPointer);
+    };
+  }, [open]);
+
+  if (handle?.kind === "burner" && owner) {
+    return (
+      <span className="st-burner" ref={rootRef}>
+        <button
+          type="button"
+          className="st-burner-pill st-tabular"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          onClick={() => setOpen((v) => !v)}
+        >
+          <i className="live-dot" /> burner {short(owner.toBase58())}
+          {musdc !== null && <b> · {musdc.toFixed(0)} mUSDC</b>}
+        </button>
+        {open && (
+          <span className="st-burner-menu" role="menu">
+            <span className="st-burner-bal st-tabular">
+              {musdc === null ? "…" : musdc.toFixed(0)} mUSDC · {sol === null ? "…" : sol.toFixed(3)} SOL
+            </span>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busyKey !== null}
+              onClick={() => {
+                setOpen(false);
+                void requestFaucet();
+              }}
+            >
+              Get devnet funds
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                openWalletModal();
+              }}
+            >
+              Connect external wallet
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="st-burner-menu-danger"
+              onClick={() => {
+                setOpen(false);
+                discardBurner();
+              }}
+            >
+              Discard burner
+            </button>
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  if (handle?.kind === "wallet") {
+    return (
+      <>
+        {musdc !== null && musdc > 0 && (
+          <span className="st-musdc-badge st-tabular">{musdc.toFixed(0)} mUSDC</span>
+        )}
+        <WalletMultiButton />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <button type="button" className="st-burner-start" onClick={startBurner} title="One-click burner wallet — devnet only">
+        Burner
+      </button>
+      <WalletMultiButton />
+    </>
+  );
+}
+
 export function InstrumentNav() {
   const pathname = usePathname();
   const { state } = useSessionKey();
@@ -254,7 +372,12 @@ export function InstrumentNav() {
           </span>
         </Link>
       </div>
-      <div className="nav-wallet"><WalletMultiButton /></div>
+      <div className="st-nav-right">
+        <span className="st-more-mobile">
+          <MoreMenu />
+        </span>
+        <div className="nav-wallet st-nav-identity"><SignerSlot /></div>
+      </div>
     </header>
   );
 }

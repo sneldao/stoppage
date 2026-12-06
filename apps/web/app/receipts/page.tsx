@@ -278,6 +278,14 @@ export default function ReceiptsPage() {
   const settledVaults = vaults.filter((v) => v.winningSide !== 0);
   const [data, setData] = useState<ReceiptsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showZeroPool, setShowZeroPool] = useState(false);
+
+  // Funded or Settled-Week receipts lead; zero-pool devnet test receipts
+  // stay inspectable behind a toggle.
+  const fundedReceipts =
+    data?.receipts.filter((row) => row.yesPool + row.noPool > 0 || row.week) ?? [];
+  const zeroPoolReceipts =
+    data?.receipts.filter((row) => row.yesPool + row.noPool === 0 && !row.week) ?? [];
 
   useEffect(() => {
     let live = true;
@@ -332,9 +340,22 @@ export default function ReceiptsPage() {
             </>
           )}
 
-          {data?.receipts.map((row) => (
+          {fundedReceipts.map((row) => (
             <ReceiptRow key={row.marketId} row={row} market={markets[row.marketId]} />
           ))}
+          {zeroPoolReceipts.length > 0 && (
+            <button
+              type="button"
+              className="st-btn st-btn--ghost st-receipts-toggle"
+              onClick={() => setShowZeroPool((v) => !v)}
+            >
+              {showZeroPool ? "Hide" : "Show"} {zeroPoolReceipts.length} zero-pool devnet test receipts
+            </button>
+          )}
+          {showZeroPool &&
+            zeroPoolReceipts.map((row) => (
+              <ReceiptRow key={row.marketId} row={row} market={markets[row.marketId]} />
+            ))}
           {data && data.receipts.length === 0 && (
             <p>No settled markets found on devnet yet.</p>
           )}

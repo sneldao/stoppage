@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { usePmammSigner } from "@/components/PmammSignerProvider";
 import type { UnifiedFixture, FixtureLifecycle } from "@/lib/fixtures/unified";
 import { PotSplitBar } from "./PotSplitBar";
 import { ProofHashReveal } from "./ProofHashReveal";
@@ -98,8 +99,13 @@ export function FixtureCard({
   fixture: UnifiedFixture;
   variant?: "hero" | "row" | "compact";
 }) {
+  const { openTradeDrawer } = usePmammSigner();
   const pill = STATE_PILL[fixture.state];
   const cta = primaryCta(fixture);
+  const drawerCta =
+    fixture.venue === "pmamm" && fixture.state === "committing" && fixture.rawVault
+      ? fixture.rawVault
+      : null;
 
   return (
     <article className={`st-card ${variant === "hero" ? "st-card--hero" : ""} st-fixture`}>
@@ -155,9 +161,24 @@ export function FixtureCard({
       )}
 
       <div className="st-fixture-cta">
-        <Link href={cta.href} className="st-btn st-btn--primary">
-          {cta.label}
-        </Link>
+        {drawerCta ? (
+          <>
+            <button
+              type="button"
+              className="st-btn st-btn--primary"
+              onClick={() => openTradeDrawer(drawerCta.vaultId)}
+            >
+              {cta.label}
+            </button>
+            <Link href="/pmamm" className="st-fixture-cta-alt">
+              Vaults →
+            </Link>
+          </>
+        ) : (
+          <Link href={cta.href} className="st-btn st-btn--primary">
+            {cta.label}
+          </Link>
+        )}
       </div>
     </article>
   );

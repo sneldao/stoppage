@@ -5,9 +5,8 @@ import { ModelQuoteStrip } from "@/components/ModelQuoteStrip";
 import { CalibrationQuoteRow } from "@/components/CalibrationQuoteRow";
 import { CalibrationScoreboard } from "@/components/CalibrationScoreboard";
 import { YouVsQuant } from "@/components/YouVsQuant";
-import { ElectricBorder } from "@/components/ElectricBorder";
 import { KeystoneBanner } from "@/components/KeystoneBanner";
-import { PagePulse } from "@/components/MatchPulse";
+import { PageShell } from "@/components/design/PageShell";
 import { useAllQuotes } from "@/lib/quotes/useAllQuotes";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useStoppageStore } from "@/store";
@@ -23,20 +22,18 @@ export default function CalibrationPage() {
   const replayActive = useStoppageStore((s) => Boolean(s.replayStatus?.active));
 
   return (
-    <main className="page-shell page-shell--field calibration-page">
-      <PagePulse />
-      <div className="page-shell-content">
-        <ElectricBorder variant="lime" speed={0.7} displacement={18} active>
-          <ModelQuoteStrip quotes={quotes} streaming={streaming} hero />
-        </ElectricBorder>
-
-        <header className="page-head page-head--compact">
-          <p className="eyebrow">Verifiable calibration</p>
-          <h1>Was the model right?</h1>
-          <p className="page-lede page-lede--short">
-            Live quotes scored against on-chain receipts. No backtest fiction.
-          </p>
-        </header>
+    <PageShell
+      title="Was the model right?"
+      lede="Live quotes scored against on-chain receipts. No backtest fiction."
+      breadcrumb={[{ label: "Desk", href: "/" }, { label: "Calibration" }]}
+      pulse
+    >
+      <div className="page-shell-content calibration-page">
+        {quotes.length > 0 && (
+          <div className="st-card st-card--evidence st-quote-strip">
+            <ModelQuoteStrip quotes={quotes} streaming={streaming} hero />
+          </div>
+        )}
 
         <ol className="cal-steps" aria-label="How scoring works">
           <li><b>1</b> Quote</li>
@@ -104,6 +101,6 @@ export default function CalibrationPage() {
           <Link href="/operators" className="cal-cta-link">Operator API →</Link>
         </section>
       </div>
-    </main>
+    </PageShell>
   );
 }

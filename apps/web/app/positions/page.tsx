@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
+import { useMemo } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import { impliedProbability, type Market, type Position } from "@stoppage/sdk";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useMyPositions } from "@/lib/markets/useMyPositions";
@@ -12,11 +11,8 @@ import { formatSol as SOL, formatMarketQuestion, isPropMatchId } from "@/lib/for
 import { useFixtures } from "@/lib/match/useFixtures";
 import { useAttestEvents } from "@/lib/match/useAttestEvents";
 import { usePmammVaults, type PmammVaultRow } from "@/lib/pmamm/usePmammVaults";
-import {
-  fetchVaultPosition,
-  loadBurner,
-  type VaultPosition,
-} from "@/lib/pmamm-trade";
+import { usePmammSigner } from "@/components/PmammSignerProvider";
+import type { VaultPosition } from "@/lib/pmamm-trade";
 import { StatsPanel } from "@/components/StatsPanel";
 import { PositionHistory } from "@/components/PositionHistory";
 import { MatchPulse } from "@/components/MatchPulse";
@@ -134,52 +130,18 @@ function VaultPositionRow({ vault, pos }: { vault: PmammVaultRow; pos: VaultPosi
 export default function PositionsPage() {
   useMarkets();
   useMyPositions();
-  const { connection } = useConnection();
   const { publicKey } = useWallet();
   const positions = useStoppageStore((s) => s.positions);
   const markets = useStoppageStore((s) => s.markets);
   const { fixtures } = useFixtures();
   const { byMatchId: attestByMatchId } = useAttestEvents();
   const { vaults } = usePmammVaults();
-  const [burnerPk, setBurnerPk] = useState<PublicKey | null>(null);
-  const [vaultPositions, setVaultPositions] = useState<Record<string, VaultPosition>>({});
+  const { handle, positions: vaultPositions } = usePmammSigner();
 
-  // Restore any burner key so pm-AMM commits made without a wallet show up.
-  useEffect(() => {
-    setBurnerPk(loadBurner()?.publicKey ?? null);
-  }, []);
-
-  const activeOwner = publicKey ?? burnerPk;
-
-  useEffect(() => {
-    if (!activeOwner || vaults.length === 0) {
-      setVaultPositions({});
-      return;
-    }
-    let live = true;
-    void Promise.all(
-      vaults.map(async (v) => {
-        try {
-          const pos = await fetchVaultPosition(connection, activeOwner, new PublicKey(v.vaultPda));
-          return [v.vaultPda, pos] as const;
-        } catch {
-          return null;
-        }
-      })
-    ).then((rows) => {
-      if (!live) return;
-      const out: Record<string, VaultPosition> = {};
-      for (const r of rows) {
-        if (r && r[1].exists && (r[1].yesAmount > 0 || r[1].noAmount > 0)) out[r[0]] = r[1];
-      }
-      setVaultPositions(out);
-    });
-    return () => {
-      live = false;
-    };
-  }, [connection, activeOwner, vaults]);
-
-  const myVaults = vaults.filter((v) => vaultPositions[v.vaultPda]);
+  const myVaults = vaults.filter((v) => {
+    const p = vaultPositions[v.vaultPda];
+    return p?.exists && (p.yesAmount > 0 || p.noAmount > 0);
+  });
 
   const matchTitleFor = useMemo(() => {
     const map = new Map<string, string>();
@@ -238,7 +200,7 @@ export default function PositionsPage() {
               </section>
             )}
             {open.length === 0 ? (
-              publicKey || burnerPk ? <PositionsEmptyState /> : <PositionsTeaser />
+              publicKey || handle ? <PositionsEmptyState /> : <PositionsTeaser />
             ) : (
               <div className="open-positions-grid">
                 {open.map(({ market, position }) => (

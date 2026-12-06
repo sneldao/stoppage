@@ -23,7 +23,6 @@ import { useStoppageStore } from "@/store";
 import { computeHistoryStats } from "@/store/historySlice";
 import { ShareBar } from "@/components/ShareBar";
 import dynamic from "next/dynamic";
-import { ElectricBorder } from "@/components/ElectricBorder";
 import { formatSol as SOL, LAMPORTS_PER_SOL, formatMarketQuestion, formatSigningSpeed, formatConfirmationSpeed, formatSessionCountdown } from "@/lib/format";
 import { OddsNumber } from "@/components/OddsNumber";
 import { OddsSparkline } from "@/components/OddsSparkline";
@@ -84,13 +83,6 @@ function BusyMs() {
     return () => window.clearInterval(id);
   }, []);
   return <span className="busy-ms">{ms}ms</span>;
-}
-
-// Border variant driven by market status
-function borderVariant(status: Market["status"]): "lime" | "amber" | "blue" | "green" {  if (status === "open") return "lime";
-  if (status === "awaiting_settlement") return "amber";
-  if (status === "settled") return "blue";
-  return "green";
 }
 
 export default function MarketDetailPage() {
@@ -350,7 +342,6 @@ export default function MarketDetailPage() {
   // the slip card and the mobile dock must agree on who owns the failure.
   const slipError = Boolean(error) && (lastAction === null || lastAction.startsWith("join"));
   const selectedOdds = selectedSide ? odds[selectedSide] : 0;
-  const variant = borderVariant(market.status);
 
   return (
     <main className="market-shell">
@@ -359,7 +350,7 @@ export default function MarketDetailPage() {
 
       {/* ── Nav ── */}
       <header className="market-nav">
-        <Link href="/markets">← Markets</Link>
+        <Link href="/markets">← Fixtures</Link>
         <span>Position</span>
         <span className={`market-feed market-feed--${feedState}`}>
           <i className={feedState === "connected" ? "live-dot" : feedState === "polling" ? "schedule-dot" : "offline-dot"} />
@@ -367,8 +358,8 @@ export default function MarketDetailPage() {
         </span>
       </header>
 
-      {/* ── Hero instrument — ElectricBorder wraps the whole hero + slip ── */}
-      <ElectricBorder variant={variant} speed={market.status === "open" ? 1.2 : 0.6} displacement={24} active>
+      {/* ── Hero instrument — crisp hairline card, no electric frame ── */}
+      <div className="st-card st-card--hero market-instrument-shell">
         <div className="market-instrument">
 
           {/* Background clock — same motif as homepage */}
@@ -707,7 +698,7 @@ export default function MarketDetailPage() {
             </div>
           )}
         </div>
-      </ElectricBorder>
+      </div>
 
       {/* ── Post-bet call card ── */}
       {receipt && lockedCall && (

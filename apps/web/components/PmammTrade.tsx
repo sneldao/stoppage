@@ -11,24 +11,9 @@
  * whole product; this panel makes it felt instead of asserted.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
-import { Keypair, PublicKey } from "@solana/web3.js";
-import {
-  buildClaimTx,
-  buildCommitTx,
-  clearBurner,
-  createBurner,
-  fetchMusdcBalance,
-  fetchSolBalance,
-  fetchVaultPosition,
-  loadBurner,
-  sendTx,
-  signerPubkey,
-  type SignerHandle,
-  type VaultPosition,
-} from "@/lib/pmamm-trade";
+import { useState } from "react";
+import { usePmammSigner } from "@/components/PmammSignerProvider";
+import type { PublicKey } from "@solana/web3.js";
 
 interface TradeVault {
   vaultId: string;
@@ -42,12 +27,6 @@ interface TradeVault {
   commitEndTs: number;
 }
 
-type TxState =
-  | { phase: "idle" }
-  | { phase: "working"; note: string }
-  | { phase: "done"; note: string; sig?: string }
-  | { phase: "error"; note: string };
-
 function short(pk: PublicKey): string {
   const s = pk.toBase58();
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
@@ -59,127 +38,27 @@ function explorerTx(sig: string): string {
 
 export function PmammTrade({
   vaults,
-  onRefresh,
 }: {
   vaults: TradeVault[];
   onRefresh?: () => void;
 }) {
-  const { connection } = useConnection();
-  const wallet = useWallet();
-  const walletModal = useWalletModal();
-
-  const [burner, setBurner] = useState<Keypair | null>(null);
-  const [musdc, setMusdc] = useState<number | null>(null);
-  const [sol, setSol] = useState<number | null>(null);
-  const [positions, setPositions] = useState<Record<string, VaultPosition>>({});
-  const [txState, setTxState] = useState<TxState>({ phase: "idle" });
+  const {
+    handle,
+    owner,
+    musdc,
+    sol,
+    positions,
+    txState,
+    busyKey,
+    startBurner,
+    discardBurner,
+    disconnectWallet,
+    openWalletModal,
+    requestFaucet,
+    commitVault,
+    claimVault,
+  } = usePmammSigner();
   const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-
-  // Restore a burner on first client render.
-  useEffect(() => {
-    setBurner(loadBurner());
-  }, []);
-
-  // Wallet wins when connected; otherwise the burner signs.
-  const handle: SignerHandle | null = useMemo(() => {
-    if (wallet.publicKey && wallet.sendTransaction) {
-      return {
-        kind: "wallet",
-        publicKey: wallet.publicKey,
-        sendTransaction: wallet.sendTransaction,
-      };
-    }
-    if (burner) return { kind: "burner", keypair: burner };
-    return null;
-  }, [wallet.publicKey, wallet.sendTransaction, burner]);
-
-  const owner = handle ? signerPubkey(handle) : null;
-
-  const refreshBalances = useCallback(async () => {
-    if (!owner) return;
-    const [m, s] = await Promise.all([
-      fetchMusdcBalance(connection, owner),
-      fetchSolBalance(connection, owner),
-    ]);
-    setMusdc(m);
-    setSol(s);
-  }, [connection, owner]);
-
-  const refreshPositions = useCallback(async () => {
-    if (!owner) return;
-    const out: Record<string, VaultPosition> = {};
-    await Promise.all(
-      vaults.map(async (v) => {
-        try {
-          out[v.vaultPda] = await fetchVaultPosition(
-            connection,
-            owner,
-            new PublicKey(v.vaultPda)
-          );
-        } catch {
-          /* position may not exist yet */
-        }
-      })
-    );
-    setPositions(out);
-  }, [connection, owner, vaults]);
-
-  useEffect(() => {
-    void refreshBalances();
-    void refreshPositions();
-  }, [refreshBalances, refreshPositions]);
-
-  async function runTx(key: string, note: string, build: () => Promise<Parameters<typeof sendTx>[2]>) {
-    if (!handle) return;
-    setBusyKey(key);
-    setTxState({ phase: "working", note });
-    try {
-      const ixs = await build();
-      const sig = await sendTx(connection, handle, ixs);
-      setTxState({ phase: "done", note: "confirmed", sig });
-      await Promise.all([refreshBalances(), refreshPositions()]);
-      onRefresh?.();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "transaction failed";
-      setTxState({
-        phase: "error",
-        note: msg.includes("User rejected") ? "declined in wallet — nothing sent" : msg.slice(0, 180),
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function onFaucet() {
-    if (!owner) return;
-    setBusyKey("faucet");
-    setTxState({ phase: "working", note: "requesting devnet mUSDC + SOL…" });
-    try {
-      const res = await fetch("/api/pmamm/faucet", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ address: owner.toBase58() }),
-      });
-      const body = await res.json();
-      if (!body.ok) {
-        setTxState({
-          phase: "error",
-          note:
-            res.status === 429
-              ? "faucet is rate-limited to one claim per hour per wallet"
-              : `faucet: ${body.error ?? "failed"}`,
-        });
-      } else {
-        setTxState({ phase: "done", note: "faucet drip landed — wait a beat for confirmation" });
-        setTimeout(() => void refreshBalances(), 4000);
-      }
-    } catch {
-      setTxState({ phase: "error", note: "faucet request failed" });
-    } finally {
-      setBusyKey(null);
-    }
-  }
 
   const now = Math.floor(Date.now() / 1000);
   const commitPhase = vaults.filter((v) => !v.launched && now < v.commitEndTs);
@@ -201,11 +80,11 @@ export function PmammTrade({
         <span className="pmamm-trade-actions">
           <button
             className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
-            onClick={() => setBurner(createBurner())}
+            onClick={startBurner}
           >
             quick start — burner wallet
           </button>
-          <button className="st-btn pmamm-btn" onClick={() => walletModal.setVisible(true)}>
+          <button className="st-btn pmamm-btn" onClick={openWalletModal}>
             connect wallet
           </button>
         </span>
@@ -230,22 +109,19 @@ export function PmammTrade({
         <button
           className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
           disabled={busyKey !== null}
-          onClick={() => void onFaucet()}
+          onClick={() => void requestFaucet()}
         >
           get devnet funds
         </button>
         {handle.kind === "burner" ? (
           <button
             className="st-btn st-btn--ghost pmamm-btn pmamm-btn-quiet"
-            onClick={() => {
-              clearBurner();
-              setBurner(null);
-            }}
+            onClick={discardBurner}
           >
             discard burner
           </button>
         ) : (
-          <button className="st-btn st-btn--ghost pmamm-btn pmamm-btn-quiet" onClick={() => void wallet.disconnect()}>
+          <button className="st-btn st-btn--ghost pmamm-btn pmamm-btn-quiet" onClick={disconnectWallet}>
             disconnect
           </button>
         )}
@@ -289,6 +165,18 @@ export function PmammTrade({
               UTC
             </span>
             <span className="pmamm-trade-actions">
+              <span className="st-chips" role="group" aria-label="Preset stake amounts">
+                {[10, 25, 50].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`st-chip${parsed === s ? " is-active" : ""}`}
+                    onClick={() => setAmounts((a) => ({ ...a, [v.vaultPda]: String(s) }))}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </span>
               <input
                 className="pmamm-amount"
                 type="number"
@@ -304,22 +192,14 @@ export function PmammTrade({
               <button
                 className="st-btn st-btn--yes pmamm-btn pmamm-btn-yes"
                 disabled={!valid || busyKey !== null}
-                onClick={() =>
-                  void runTx(v.vaultPda, `committing ${amount} mUSDC YES…`, () =>
-                    buildCommitTx(connection, owner!, new PublicKey(v.vaultPda), "yes", parsed)
-                  )
-                }
+                onClick={() => void commitVault(v.vaultPda, "yes", parsed)}
               >
                 YES
               </button>
               <button
                 className="st-btn st-btn--no pmamm-btn pmamm-btn-no"
                 disabled={!valid || busyKey !== null}
-                onClick={() =>
-                  void runTx(v.vaultPda, `committing ${amount} mUSDC NO…`, () =>
-                    buildCommitTx(connection, owner!, new PublicKey(v.vaultPda), "no", parsed)
-                  )
-                }
+                onClick={() => void commitVault(v.vaultPda, "no", parsed)}
               >
                 NO
               </button>
@@ -365,11 +245,7 @@ export function PmammTrade({
               <button
                 className="st-btn st-btn--primary pmamm-btn pmamm-btn-primary"
                 disabled={busyKey !== null}
-                onClick={() =>
-                  void runTx(v.vaultPda, "claiming…", () =>
-                    buildClaimTx(connection, owner!, new PublicKey(v.vaultPda))
-                  )
-                }
+                onClick={() => void claimVault(v.vaultPda)}
               >
                 claim winnings
               </button>
