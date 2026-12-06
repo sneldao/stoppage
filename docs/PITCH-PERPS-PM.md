@@ -33,6 +33,69 @@ care that the resolution path has no admin key and no substitutable
 verifier. The demo never asks "would you bet here" — it shows what
 the mechanism enables for a live protocol and names the customer.
 
+## Submission draft (copy-paste-ready, edit until close)
+
+**Tagline (one line):**
+The resolution layer for pm-AMM: prediction markets whose outcomes
+are gated by on-chain proof, not an admin key.
+
+**Short description:**
+
+pm-AMM — the open-source implementation of Paradigm's pm-AMM design,
+live on Solana — lists its own top risk as "centralized admin-only
+resolution (no oracle/timelock/dispute)". Every market built on it
+inherits that hole: one key decides what happened, and nothing binds
+the oracle to the market.
+
+This week we shipped the fix as a settlement program on devnet:
+
+1. The vault authority pins the verifier at creation — immutably,
+   on-chain: the validator program, its accounts, and the exact claim.
+2. pm-AMM makes the vault PDA the market authority, so no key can
+   resolve the market at all.
+3. The only resolution door is our program, which signs the resolve
+   CPI solely after the pinned verifier confirms the pinned claim —
+   inside the same transaction.
+
+The failure cases are landed on-chain as reverted transactions: a
+foreign verifier is rejected (ValidatorNotBound); a proof that
+contradicts the claim is rejected (ProofOutcomeMismatch). You can
+inspect all of it.
+
+**Use it right now** (devnet, test money): the desk is live at
+https://stoppage.sportwarren.com/pmamm — one click for a burner
+wallet, one click for free devnet funds, and you are trading
+Manchester City vs Chelsea, a real fixture whose resolution is bound
+to TxLINE's Merkle-anchored stats. No operator key anywhere in the
+loop — check the binding yourself on any vault row. Tottenham vs
+Arsenal resolved the same way on December 7. Judges can commit any
+time before kickoff (Dec 12, 17:30 UTC); the proof-gated resolution
+lands during judging week, and winnings claim in the same UI.
+
+Why Solana: the atomic proof-verify + resolve in a single transaction
+— the CPI chain that makes the trust step physically impossible to
+skip — only exists here.
+
+**What's new (Dec 1–8 window):** the entire pm-AMM resolution layer:
+`resolve_pmamm_vault` and `bind_pmamm_vault` instructions in the
+settlement program, the verifier-binding mechanism, the interactive
+/pmamm desk (burner wallets, faucet proxy, commit/positions/claim),
+the two TxLINE-bound vaults on real fixtures, all devnet evidence.
+
+**Disclosed prior work (open-source foundation):** the settlement
+program's oracle-agnostic proof-verification scaffolding, the sports
+desk app, TxLINE client and validator integrations — built
+Jul–Oct 2026 for earlier hackathons (TxODDS/Superteam, KeeperHub,
+AnsemHack, World's Fair draft), all public in the same repo.
+
+**Links:**
+- Live product: https://stoppage.sportwarren.com/pmamm
+- Repo: https://github.com/sneldao/stoppage
+- Demo video: [add when recorded]
+- pm-AMM (the protocol this resolves for): https://github.com/EwanSpark/pm-amm
+
+---
+
 ## 2:00 pitch/demo act structure (revised 2026-12-05 — interaction first)
 
 The video opens with use, not mechanism. Judges are consumer-product
