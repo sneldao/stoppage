@@ -148,57 +148,74 @@ function VaultRow({ vault }: { vault: VaultRow }) {
     vault.resolverIsStoppage &&
     proofOkStatement(vault.binding.statement, proof?.statement);
 
+  const outcome = vault.winningSide === 1 ? "YES" : "NO";
   return (
-    <div className="keystone-receipt-row receipts-row">
-      <span>
-        <strong>{vault.name}</strong>{" "}
-        {vault.resolverIsStoppage ? (
-          <span className="receipts-week-tag">Stoppage resolver</span>
-        ) : (
-          <span className="receipts-row-error">resolver is not Stoppage</span>
-        )}
-        {vault.binding ? (
-          <span className="receipts-week-tag">verifier pinned</span>
-        ) : (
-          <span className="receipts-row-error">no verifier binding</span>
-        )}
-      </span>
-      <span>
-        pot {pot.toFixed(0)} mUSDC · YES {vault.yesTotal.toFixed(0)}/
-        NO {vault.noTotal.toFixed(0)} ·{" "}
-        {vault.launched
-          ? resolved
-            ? `resolved ${vault.winningSide === 1 ? "YES" : "NO"}${vault.settled ? " · paid out" : ""} · ${fmtDate(vault.marketEndTs)}`
-            : `market live · closes ${fmtDate(vault.marketEndTs)}`
-          : `committing · closes ${fmtDate(vault.commitEndTs)}`}
-      </span>
-      {vault.binding && (
-        <span>
-          pinned by the vault authority: verifier{" "}
-          <strong>{validatorLabel(vault.binding.validatorProgram)}</strong> · claim &ldquo;
-          {claimLabel(vault.binding.statement)}&rdquo; · immutable on-chain binding
+    <div className="keystone-receipt-row evidence-row">
+      <div className="evidence-head">
+        <strong className="evidence-title">{vault.name}</strong>
+        <span className="evidence-tags">
+          {vault.resolverIsStoppage ? (
+            <span className="receipts-week-tag">Stoppage resolver</span>
+          ) : (
+            <span className="receipts-row-error">resolver is not Stoppage</span>
+          )}
+          {vault.binding ? (
+            <span className="receipts-week-tag">verifier pinned</span>
+          ) : (
+            <span className="receipts-row-error">no verifier binding</span>
+          )}
         </span>
+      </div>
+      <div className="evidence-data">
+        pot {pot.toFixed(0)} mUSDC · YES {vault.yesTotal.toFixed(0)} / NO{" "}
+        {vault.noTotal.toFixed(0)} ·{" "}
+        {vault.launched ? (
+          resolved ? (
+            <>
+              resolved{" "}
+              <strong className={vault.winningSide === 1 ? "evidence-yes" : "evidence-no"}>
+                {outcome}
+              </strong>
+              {vault.settled ? " · paid out" : ""} · {fmtDate(vault.marketEndTs)}
+            </>
+          ) : (
+            `market live · closes ${fmtDate(vault.marketEndTs)}`
+          )
+        ) : (
+          `committing · closes ${fmtDate(vault.commitEndTs)}`
+        )}
+      </div>
+      {vault.binding && (
+        <div className="evidence-binding">
+          <span className="evidence-label">pinned at creation</span>
+          verifier{" "}
+          <strong>{validatorLabel(vault.binding.validatorProgram)}</strong> · claim
+          &ldquo;{claimLabel(vault.binding.statement)}&rdquo; · immutable on-chain
+          binding — no caller can substitute another verifier, config, or question
+        </div>
       )}
       {proof && (
-        <span className="receipts-row">
-          decoded receipt — verifier{" "}
-          {validatorLabel(vault.binding?.validatorProgram)}; claim &ldquo;
+        <div className="evidence-receipt">
+          <span className="evidence-label">decoded receipt</span>
+          verifier {validatorLabel(vault.binding?.validatorProgram)}; claim &ldquo;
           {claimLabel(proof.statement ?? "")}&rdquo;; verdict{" "}
-          <strong>{(proof.outcome ?? "").toUpperCase()}</strong>; the Stoppage PDA
-          signed pm-AMM&apos;s resolve only after the proof verified — same
-          transaction.{" "}
+          <strong className={(proof.outcome ?? "") === "yes" ? "evidence-yes" : "evidence-no"}>
+            {(proof.outcome ?? "").toUpperCase()}
+          </strong>
+          ; the Stoppage PDA signed pm-AMM&apos;s resolve only after the proof
+          verified — same transaction.{" "}
           {vault.binding?.validatorProgram === ATTESTATION_VALIDATOR && (
-            <>
+            <span className="evidence-scope">
               Honest scope: operator-attested — the desk key{" "}
               <code>{proof.resolver?.slice(0, 8)}…</code> signed the observation.
               The mechanism guarantees who could verify and that the signature
               checked; it does not certify the number reflects reality.
-            </>
+            </span>
           )}
-        </span>
+        </div>
       )}
-      {proofError && <span className="receipts-row-error">{proofError}</span>}
-      <span className="receipts-row-actions">
+      {proofError && <div className="receipts-row-error">{proofError}</div>}
+      <div className="receipts-row-actions evidence-actions">
         {vault.market && (
           <a
             href={`https://explorer.solana.com/address/${vault.market}?cluster=devnet`}
@@ -220,7 +237,7 @@ function VaultRow({ vault }: { vault: VaultRow }) {
         >
           check it yourself ↗
         </a>
-      </span>
+      </div>
     </div>
   );
 }
@@ -284,18 +301,20 @@ export default function PmammPage() {
             are landed on-chain, reverted by the settlement program:
           </p>
           {FAILURE_CASES.map((f) => (
-            <div key={f.sig} className="keystone-receipt-row receipts-row">
-              <span>
-                <strong>{f.label}</strong> —{" "}
-                <a
-                  href={`https://explorer.solana.com/tx/${f.sig}?cluster=devnet`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  reverted tx ↗
-                </a>
-              </span>
-              <span>{f.detail}</span>
+            <div key={f.sig} className="keystone-receipt-row evidence-row">
+              <div className="evidence-head">
+                <strong className="evidence-title">{f.label}</strong>
+                <span className="evidence-tags">
+                  <a
+                    href={`https://explorer.solana.com/tx/${f.sig}?cluster=devnet`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    reverted tx ↗
+                  </a>
+                </span>
+              </div>
+              <div className="evidence-receipt">{f.detail}</div>
             </div>
           ))}
 

@@ -5262,7 +5262,7 @@ body {
 
 /* ── /pmamm interactive trade panel ── */
 .pmamm-trade-start,
-.pmamm-trade-panel { display: flex; flex-direction: column; gap: 10px; border-color: rgba(0, 255, 136, .4); }
+.pmamm-trade-panel { display: flex; flex-direction: column; align-items: stretch; gap: 10px; border-color: rgba(0, 255, 136, .4); }
 .pmamm-trade-start > span:first-child,
 .pmamm-trade-panel > span:first-child { color: var(--ink); font: 400 12px/1.5 inherit; letter-spacing: 0; text-transform: none; }
 .pmamm-trade-note { color: var(--muted); font-size: 11px; }
@@ -5282,3 +5282,24 @@ body {
 .pmamm-status-done { color: var(--lime); }
 .pmamm-status-error { color: #ff7a90; }
 .pmamm-trade-vault { border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; padding-top: 10px; font-size: 12px; color: var(--ink); }
+
+/* ── /pmamm evidence rows — stacked evidence cards, not compact receipts.
+   The shared .keystone-receipt-row shell supplies border/panel/radius;
+   here the grid becomes a vertical stack because the content is
+   multi-block evidence (name, market data, binding, decoded receipt). ── */
+.evidence-row { display: flex; flex-direction: column; align-items: stretch; gap: 9px; padding: 14px 16px; }
+.evidence-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.evidence-title { color: var(--ink); font: 700 13px "DM Mono", monospace; letter-spacing: .01em; }
+.evidence-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0; }
+.evidence-tags .receipts-week-tag { margin-right: 6px; }
+.evidence-tags .receipts-row-error { margin-right: 6px; }
+.evidence-data { color: var(--muted); font: 500 11px "DM Mono", monospace; letter-spacing: .02em; }
+.evidence-data strong { font-weight: 700; }
+.evidence-binding, .evidence-receipt { border-top: 1px solid var(--line); padding-top: 9px; color: var(--muted-dim); font: 400 11px/1.65 "DM Mono", monospace; letter-spacing: .01em; }
+.evidence-binding strong, .evidence-receipt strong { color: var(--ink); font-weight: 700; }
+.evidence-label { display: inline-block; margin-right: 8px; color: var(--muted); font: 700 8px "DM Mono", monospace; letter-spacing: .1em; text-transform: uppercase; border: 1px solid var(--line); border-radius: 2px; padding: 2px 6px; vertical-align: 1px; }
+.evidence-yes { color: var(--lime) !important; }
+.evidence-no { color: #ff7a90 !important; }
+.evidence-scope { display: block; margin-top: 6px; color: var(--muted-dim); }
+.evidence-scope code { color: var(--muted); font-size: 10px; }
+.evidence-actions { justify-content: flex-start; border-top: 1px solid var(--line); padding-top: 9px; }
