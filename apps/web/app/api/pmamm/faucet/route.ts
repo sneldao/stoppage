@@ -27,13 +27,15 @@ const FAUCET_URL =
 const DRIP_LAMPORTS = 20_000_000; // 0.02 SOL
 const DRIP_THRESHOLD = 5_000_000; // top up only below 0.005 SOL
 
-function dripKeypair(): Keypair | null {
+function dripKeypair(): { kp: Keypair | null; problem?: string } {
   const raw = process.env.PMAMM_DRIP_SECRET;
-  if (!raw) return null;
+  if (!raw) return { kp: null, problem: "PMAMM_DRIP_SECRET absent in runtime" };
   try {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw)));
+    const bytes = Uint8Array.from(JSON.parse(raw));
+    if (bytes.length !== 64) return { kp: null, problem: `secret parsed but ${bytes.length} bytes, expected 64` };
+    return { kp: Keypair.fromSecretKey(bytes) };
   } catch {
-    return null;
+    return { kp: null, problem: "secret present but JSON parse failed" };
   }
 }
 
@@ -72,8 +74,8 @@ async function topUpSol(address: string): Promise<{ dripped: boolean; sig?: stri
   }
 
   // Path 2: the drip wallet, when configured.
-  const kp = dripKeypair();
-  if (!kp) return { dripped: false, error: "airdrop rate-limited; drip wallet not configured" };
+  const { kp, problem } = dripKeypair();
+  if (!kp) return { dripped: false, error: `airdrop rate-limited; ${problem}` };
   try {
     const tx = new Transaction().add(
       SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports: DRIP_LAMPORTS })
