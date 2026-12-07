@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useMemo, useState } from "react";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useMyPositions } from "@/lib/markets/useMyPositions";
@@ -88,7 +90,8 @@ export default function MarketsPage() {
   const loading = marketsLoading && fixturesLoading && vaults.length === 0;
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="tailgate" height="header" />
       <div className="market-explorer markets-page">
         <MatchPulse
           live={hasLive}

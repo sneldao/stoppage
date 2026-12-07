@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useMemo } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { impliedProbability, type Market, type Position } from "@stoppage/sdk";
@@ -175,7 +177,8 @@ export default function PositionsPage() {
   const hasOpenAction = open.some(({ market }) => market.status === "open");
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="tailgate" height="header" />
       <div className="market-explorer">
         <MatchPulse live={hasOpenAction} signalVersion={0} lastSignalType={null} className="match-pulse match-pulse--tape" />
         <div className="explorer-heading">

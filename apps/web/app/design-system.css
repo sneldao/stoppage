@@ -506,7 +506,7 @@ a {
      dock, ticker) would anchor to the frame instead of the viewport. */
   animation-fill-mode: backwards;
 }
-.app-shell > *:not(.stadium-dial):not(.mobile-market-dock):not(.moment-alert-wrap) {
+.app-shell > *:not(.stadium-dial):not(.mobile-market-dock):not(.moment-alert-wrap):not(.st-stadium-backdrop) {
   position: relative;
   z-index: 1;
 }
@@ -748,7 +748,7 @@ a {
   align-items: center;
   width: min(1200px, calc(100% - 48px));
   margin: 0 auto;
-  padding: 72px 0 56px;
+  padding: 32px 0 56px;
 }
 .st-home-copy h1 {
   margin: 0;
@@ -905,7 +905,7 @@ a {
   .st-home-hero {
     grid-template-columns: 1fr;
     gap: 30px;
-    padding: 44px 0 40px;
+    padding: 16px 0 40px;
   }
   .st-home-grid,
   .st-home-steps {
@@ -1527,6 +1527,7 @@ a {
 }
 .st-page-title {
   margin: 0;
+  /* impeccable-disable-next-line overused-font */
   font-family: "Instrument Serif", serif;
   font-weight: 400;
   font-size: clamp(30px, 4.5vw, 44px);
@@ -1697,5 +1698,126 @@ a {
     height: 34px !important;
     line-height: 34px !important;
     padding: 0 12px;
+  }
+}
+
+/* ── Floodlit stadium zine — atmospheric photography backdrops ─────────── */
+
+.st-has-backdrop {
+  position: relative;
+  isolation: isolate;
+  overflow-x: clip;
+}
+.st-has-backdrop > :not(.st-stadium-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
+.st-stadium-backdrop {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  max-width: 100vw;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0.24) 78%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.72) 48%, rgba(0, 0, 0, 0.24) 78%, transparent 100%);
+}
+.st-stadium-backdrop--header {
+  height: 420px;
+}
+.st-stadium-backdrop--hero {
+  height: 640px;
+}
+.st-stadium-backdrop-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.36;
+}
+.st-stadium-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(95deg, rgba(8, 16, 32, 0.76) 0%, rgba(8, 16, 32, 0.42) 55%, rgba(8, 16, 32, 0.62) 100%);
+}
+@media (max-width: 640px) {
+  .st-stadium-backdrop--header { height: 320px; }
+  .st-stadium-backdrop--hero { height: 460px; }
+}
+
+/* Home hero card: translucent glass so the floodlights breathe behind it */
+.st-has-backdrop .st-card--hero {
+  background: rgba(15, 26, 51, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* ── Rubber-stamp verdict grammar ──────────────────────────────────────── */
+
+.st-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "DM Mono", monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  transform: rotate(-1.8deg);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.st-stamp--yes {
+  color: var(--lime);
+  background: rgba(0, 255, 136, 0.08);
+}
+.st-stamp--no {
+  color: #ff6b78;
+  background: rgba(255, 107, 120, 0.08);
+}
+.st-stamp--reverted {
+  color: #ff6b78;
+  background: rgba(255, 107, 120, 0.1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-stamp {
+    transform: none;
+  }
+}
+
+/* Perforated matchday receipt seam on proof strips */
+.st-fixture-proof {
+  border-top: 1px dashed rgba(148, 179, 224, 0.24);
+  padding-top: 12px;
+}
+.evidence-receipt {
+  border-top: 1px dashed rgba(148, 179, 224, 0.24);
+  padding-top: 10px;
+}
+
+/* Trade drawer head: step into the same floodlit world */
+.st-drawer-head {
+  position: relative;
+  margin: -18px -20px 0;
+  padding: 16px 20px 14px;
+  background:
+    linear-gradient(180deg, rgba(9, 16, 34, 0.72), rgba(15, 26, 51, 0.97)),
+    url("/campaign/web/invite-hero.webp") center 30% / cover no-repeat;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 640px) {
+  /* Mobile bottom sheet: grip handle stays clear above the atmospheric head */
+  .st-drawer-head {
+    margin-top: 0;
   }
 }

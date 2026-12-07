@@ -71,8 +71,8 @@ function CtaLine({ fixture }: { fixture: UnifiedFixture }) {
     case "settled":
       return fixture.winningSide ? (
         <div className="st-fixture-clock">
-          <span className={`st-fixture-verdict st-fixture-verdict--${fixture.winningSide}`}>
-            Verdict · {fixture.winningSide.toUpperCase()}
+          <span className={`st-stamp st-stamp--${fixture.winningSide}`}>
+            VERIFIED · {fixture.winningSide.toUpperCase()}
           </span>
         </div>
       ) : null;

@@ -45,6 +45,7 @@ es.onmessage = (e) => {
 
   return (
     <PageShell
+      scene="desk"
       title="Hold the board."
       lede="Pin your own attestor, bring the market and the oracle. Funds move on a bool — not a key."
       breadcrumb={[{ label: "Desk", href: "/" }, { label: "Operators" }]}

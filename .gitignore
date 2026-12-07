@@ -23,3 +23,15 @@ secrets/
 
 # TypeScript incremental compile cache
 *.tsbuildinfo
+
+# Demo video renders & caches (keep source compositions only)
+videos/*/renders/
+videos/*/capture/
+videos/*/snapshots/
+videos/*/.hyperframes/
+videos/*/.media/
+videos/*/.thumbnails/
+videos/*/.waveform-cache/
+videos/*/assets/video/
+videos/*/assets/voice/
+videos/*/assets/bgm/

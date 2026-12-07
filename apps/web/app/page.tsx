@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useEffect, useMemo, useState } from "react";
 import { useMarkets } from "@/lib/markets/useMarkets";
 import { useStoppageStore } from "@/store";
@@ -105,7 +107,8 @@ export default function Home() {
       vaults.filter((v) => v.winningSide !== 0).length;
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="derby" height="hero" />
       <MomentAlert signalType={null} signalVersion={0} snapshot={null} />
       <StreakCelebration history={history} />
       <ReminderWatcher fixtures={fixtures} />

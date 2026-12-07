@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useCallback, useEffect, useState } from "react";
 import { PmammTrade } from "@/components/PmammTrade";
 import { PotSplitBar } from "@/components/design/PotSplitBar";
@@ -85,17 +87,19 @@ const TXLINE_VALIDATOR = "6pW64gN1s2uqjHkn1unFeEjAwJkPGHoppGvS715wyP2J";
 
 /** Landed failed transactions — the mechanism rejecting bad input is
  * the strongest evidence, and each of these is inspectable on-chain. */
-const FAILURE_CASES: { label: string; detail: string; sig: string }[] = [
+const FAILURE_CASES: { label: string; detail: string; sig: string; stamp: string }[] = [
   {
     label: "a foreign validator is rejected",
     detail:
       "a keeper hands the settlement program a verifier that is not the one the vault authority pinned — the transaction reverts with ValidatorNotBound before any CPI. This is the exploit an outside review asked us to close: a fifteen-line program returning [1] can no longer resolve anyone's vault.",
+    stamp: "ValidatorNotBound · Reverted",
     sig: "4buk3Fa8UZ2of7ty6zGo9s2w4oQo8VRfZnG95WMXF8RdyWwGqEMyKX5pWzJQZ7SyNMw8w4WTrR9mWGbL7Nn3RsSV",
   },
   {
     label: "a proof that contradicts the claim is rejected",
     detail:
       "the observation verified true (YES) but the caller asked for the NO side — the program refuses to sign a resolution its own proof contradicts. The operator's key cannot lie about the side, only attest the number.",
+    stamp: "ProofOutcomeMismatch · Reverted",
     sig: "5Qmiq22uEowL2WbzTx9kc1v5CyyfENaikV6vtv4wVwZT6aH8d2RsPjqdt1sWmwJd3VgP7cuqXwkA1Fg8cMC3e5my",
   },
 ];
@@ -229,10 +233,10 @@ function VaultRow({ vault }: { vault: VaultRow }) {
         <div className="evidence-receipt">
           <span className="evidence-label">decoded receipt</span>
           verifier {validatorLabel(vault.binding?.validatorProgram)}; claim &ldquo;
-          <ProofHashReveal value={claimLabel(proof.statement ?? "")} />&rdquo;; verdict{" "}
-          <strong className={(proof.outcome ?? "") === "yes" ? "evidence-yes" : "evidence-no"}>
-            {(proof.outcome ?? "").toUpperCase()}
-          </strong>
+          <ProofHashReveal value={claimLabel(proof.statement ?? "")} />&rdquo;;{" "}
+          <span className={(proof.outcome ?? "") === "yes" ? "st-stamp st-stamp--yes" : "st-stamp st-stamp--no"}>
+            VERIFIED · {(proof.outcome ?? "").toUpperCase()}
+          </span>
           ; the Stoppage PDA signed pm-AMM&apos;s resolve only after the proof
           verified — same transaction.{" "}
           {vault.binding?.validatorProgram === ATTESTATION_VALIDATOR && (
@@ -294,7 +298,8 @@ export default function PmammPage() {
   const vaults = data?.vaults ?? [];
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="handoff" height="header" />
       <div className="keystone-page">
         <section className="keystone-receipts" aria-label="Proof-gated pm-AMM vaults">
           <nav className="st-breadcrumb" aria-label="Breadcrumb">
@@ -340,6 +345,7 @@ export default function PmammPage() {
               <div className="evidence-head">
                 <strong className="evidence-title">{f.label}</strong>
                 <span className="evidence-tags">
+                  <span className="st-stamp st-stamp--reverted">{f.stamp}</span>
                   <a
                     href={`https://explorer.solana.com/tx/${f.sig}?cluster=devnet`}
                     target="_blank"

@@ -23,6 +23,7 @@ export default function CalibrationPage() {
 
   return (
     <PageShell
+      scene="desk"
       title="Was the model right?"
       lede="Live quotes scored against on-chain receipts. No backtest fiction."
       breadcrumb={[{ label: "Desk", href: "/" }, { label: "Calibration" }]}

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -335,7 +337,8 @@ function MatchRoomContent() {
   const { data: jevMind, pending: jevPending } = useJevMind(jevInput, signalVersion);
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="derby" height="header" />
       <div className="match-room">
         <MatchPulse live={live || isReplay} signalVersion={signalVersion} lastSignalType={lastSignalType} className="match-pulse match-pulse--match" />
         {/* Same honesty rule as the home hero: the full-bleed overlay is for

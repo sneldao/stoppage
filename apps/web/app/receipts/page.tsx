@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { StadiumBackdrop } from "@/components/design/StadiumBackdrop";
+
 import { useCallback, useEffect, useState } from "react";
 import type { Market } from "@stoppage/sdk";
 import { useMarkets } from "@/lib/markets/useMarkets";
@@ -51,10 +53,10 @@ function SettledVaultRow({ vault }: { vault: PmammVaultRow }) {
       />
       <div className="evidence-receipt">
         <span className="evidence-label">resolved by proof</span>
-        verdict{" "}
-        <strong className={vault.winningSide === 1 ? "evidence-yes" : "evidence-no"}>
-          {outcome}
-        </strong>
+        {" "}
+        <span className={vault.winningSide === 1 ? "st-stamp st-stamp--yes" : "st-stamp st-stamp--no"}>
+          VERIFIED · {outcome}
+        </span>
         {vault.binding && (
           <>
             {" · "}
@@ -303,7 +305,8 @@ export default function ReceiptsPage() {
   }, []);
 
   return (
-    <main className="app-shell">
+    <main className="app-shell st-has-backdrop">
+      <StadiumBackdrop scene="receipt" height="header" />
       <div className="keystone-page">
         <section className="keystone-receipts" aria-label="Settlement receipts">
           <div className="keystone-receipts-head">

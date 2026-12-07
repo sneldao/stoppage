@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PagePulse } from "@/components/MatchPulse";
+import { StadiumBackdrop, type StadiumScene } from "@/components/design/StadiumBackdrop";
 
 interface Crumb {
   label: string;
@@ -15,6 +16,7 @@ export function PageShell({
   breadcrumb,
   action,
   pulse = false,
+  scene,
   children,
 }: {
   title: ReactNode;
@@ -22,10 +24,12 @@ export function PageShell({
   breadcrumb?: Crumb[];
   action?: ReactNode;
   pulse?: boolean;
+  scene?: StadiumScene;
   children: ReactNode;
 }) {
   return (
-    <main className="app-shell">
+    <main className={`app-shell${scene ? " st-has-backdrop" : ""}`}>
+      {scene && <StadiumBackdrop scene={scene} height="header" />}
       <div className="st-page">
         {pulse && <PagePulse />}
         <header className="st-page-head">
