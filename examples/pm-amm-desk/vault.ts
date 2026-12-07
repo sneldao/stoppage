@@ -44,6 +44,7 @@
  * Spark Telegram (t.me/sparkdotfun/4496). Devnet SOL: solana airdrop.
  */
 import {
+  AddressLookupTableProgram,
   ComputeBudgetProgram,
   Connection,
   Ed25519Program,
@@ -52,14 +53,18 @@ import {
   PublicKey,
   SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
+  TransactionMessage,
+  VersionedTransaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { AnchorProvider } from "@anchor-lang/core";
 import {
   epochDayFromTimestamp,
+  fetchBookFixtureQuote,
   fetchFixtures,
   fetchHistoricalScores,
   fetchStatValidation,
+  fetchStatValidationV4,
   GamePhase,
   isFixtureFinished,
   loadCredentials,
@@ -69,15 +74,26 @@ import {
   type Fixture,
 } from "@stoppage/txline";
 import { PmAmmClient } from "@pm-amm/sdk";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+  TOKEN_2022_PROGRAM_ID,
+} from "@solana/spl-token";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ATTESTATION_OPS,
   ATTESTATION_VALIDATOR_PROGRAM_ID,
+  BinaryExpression,
+  Comparison,
   PM_AMM_DEVNET_COLLATERAL,
   PM_AMM_PROGRAM_ID,
+  TXLINE_BACKEND_ADMIN_PUBKEYS,
   TXLINE_ORACLE_PROGRAM_IDS,
+  TXLINE_SCORES_DOMAIN,
+  TXLINE_TOKEN_MINTS,
   attestationOracle,
   buildAttestationMessage,
   buildInitializeAttestationConfigIx,
@@ -85,11 +101,21 @@ import {
   buildBindPmammVaultIx,
   buildResolvePmammVaultIx,
   buildResolvePmammVaultIxFromOracle,
+  buildTxlineBookFixtureIx,
+  buildTxlineCloseWorkerTicketIx,
+  buildTxlineValidateFixtureForTreeIx,
   buildTxlineValidateStatData,
+  buildTxlineValidateStatV4Data,
   deriveDailyScoresRootsPda,
   derivePmammBindingPda,
   deriveAttestationConfigPda,
   derivePmammResolverPda,
+  deriveTxlineFixtureTicketPda,
+  deriveTxlineTokenTreasuryPda,
+  deriveTxlineWorkerTicketPda,
+  encodeTxlineBookFixturePayload,
+  encodeTxlineStatValidationPayloadV2,
+  type TxlineV4DiscretePredicate,
 } from "@stoppage/sdk";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -176,6 +202,89 @@ function pmAmmClient(desk: Keypair): PmAmmClient {
   });
 }
 
+/** Persisted desk ALT for oversized txs (e.g. settle-txline's 7-account
+ *  validator set pushes the legacy frame past 1,232 bytes). */
+const SETTLE_ALT_PATH =
+  process.env.SETTLE_ALT_PATH ?? path.join(HERE, ".settle-alt.json");
+const LEGACY_TX_LIMIT = 1232;
+const ALT_ACTIVATION_DELAY_MS = 2000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function loadSettleAlt(): PublicKey | null {
+  try {
+    const j = JSON.parse(fs.readFileSync(SETTLE_ALT_PATH, "utf8"));
+    return j?.address ? new PublicKey(j.address) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSettleAlt(address: PublicKey): void {
+  fs.writeFileSync(SETTLE_ALT_PATH, JSON.stringify({ address: address.toBase58() }));
+}
+
+/**
+ * Load or create the desk's shared ALT and make sure it covers every
+ * `needed` pubkey. Returns a fetched, activated lookup table account.
+ */
+async function ensureSettleAlt(
+  payer: Keypair,
+  needed: PublicKey[]
+): Promise<import("@solana/web3.js").AddressLookupTableAccount> {
+  let tableKey = loadSettleAlt();
+  let lut = tableKey
+    ? (await connection.getAddressLookupTable(tableKey)).value
+    : null;
+
+  if (!lut) {
+    // No ALT yet — create + extend can ride in a single transaction.
+    const recentSlot = await connection.getSlot("finalized");
+    const [createIx, newKey] = AddressLookupTableProgram.createLookupTable({
+      authority: payer.publicKey,
+      payer: payer.publicKey,
+      recentSlot,
+    });
+    const extendIx = AddressLookupTableProgram.extendLookupTable({
+      payer: payer.publicKey,
+      authority: payer.publicKey,
+      lookupTable: newKey,
+      addresses: needed,
+    });
+    await sendAndConfirm(payer, [createIx, extendIx], "create+extend settle ALT");
+    saveSettleAlt(newKey);
+    tableKey = newKey;
+  }
+
+  // Extend with any addresses not yet covered.
+  let fetched = (await connection.getAddressLookupTable(tableKey!)).value;
+  if (!fetched) throw new Error("settle ALT vanished right after creation");
+  const missing = needed.filter(
+    (a) => !fetched!.state.addresses.some((b) => b.equals(a))
+  );
+  if (missing.length > 0) {
+    for (let i = 0; i < missing.length; i += 20) {
+      await sendAndConfirm(
+        payer,
+        [
+          AddressLookupTableProgram.extendLookupTable({
+            payer: payer.publicKey,
+            authority: payer.publicKey,
+            lookupTable: tableKey!,
+            addresses: missing.slice(i, i + 20),
+          }),
+        ],
+        "extend settle ALT"
+      );
+    }
+  }
+  // Wait a slot for ALT activation, then return a fresh fetch.
+  await sleep(ALT_ACTIVATION_DELAY_MS);
+  fetched = (await connection.getAddressLookupTable(tableKey!)).value;
+  if (!fetched) throw new Error("settle ALT not activated yet");
+  return fetched;
+}
+
 async function sendAndConfirm(
   payer: Keypair,
   instructions: TransactionInstruction[],
@@ -185,7 +294,53 @@ async function sendAndConfirm(
   const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight });
   tx.add(...instructions);
   tx.sign(payer);
-  const sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+
+  let tooLarge = false;
+  let serialized: Buffer | null = null;
+  try {
+    serialized = tx.serialize();
+    tooLarge = serialized.length > LEGACY_TX_LIMIT;
+  } catch {
+    tooLarge = true; // serialize() itself throws on oversized txs
+  }
+
+  if (!tooLarge && serialized) {
+    const sig = await connection.sendRawTransaction(serialized, { skipPreflight: true });
+    await connection.confirmTransaction(sig, "confirmed");
+    const status = await connection.getSignatureStatuses([sig], { searchTransactionHistory: true });
+    const err = status.value[0]?.err;
+    if (err) throw new Error(`${label} failed on-chain: ${JSON.stringify(err)} (${sig})`);
+    return sig;
+  }
+
+  // ── v0 + ALT fallback: compress non-signer accounts into a table ──
+  const unique = new Map<string, PublicKey>();
+  for (const ix of instructions) {
+    if (!ix.programId.equals(payer.publicKey)) unique.set(ix.programId.toBase58(), ix.programId);
+    for (const key of ix.keys) {
+      if (
+        !key.isSigner &&
+        !key.pubkey.equals(payer.publicKey) &&
+        !key.pubkey.equals(AddressLookupTableProgram.programId)
+      ) {
+        unique.set(key.pubkey.toBase58(), key.pubkey);
+      }
+    }
+  }
+  const lut = await ensureSettleAlt(payer, Array.from(unique.values()));
+  // ALT creation/activation can outlive the blockhash fetched above —
+  // refresh before compiling the v0 message.
+  const fresh = await connection.getLatestBlockhash();
+  const msg = new TransactionMessage({
+    payerKey: payer.publicKey,
+    recentBlockhash: fresh.blockhash,
+    instructions,
+  }).compileToV0Message([lut]);
+  const vtx = new VersionedTransaction(msg);
+  vtx.sign([payer]);
+  const vtxBytes = vtx.serialize();
+  console.log(`  ${label}: legacy frame exceeded ${LEGACY_TX_LIMIT} bytes — sending v0+ALT (${vtxBytes.length} bytes)`);
+  const sig = await connection.sendRawTransaction(vtxBytes, { skipPreflight: true });
   await connection.confirmTransaction(sig, "confirmed");
   const status = await connection.getSignatureStatuses([sig], { searchTransactionHistory: true });
   const err = status.value[0]?.err;
@@ -752,15 +907,26 @@ async function cmdSettleTxline(
     throw new Error("no verifier binding for this vault — create-txline writes it");
   }
   const { network, creds } = loadCredentials();
+  const net = network === "mainnet" ? "mainnet" : "devnet";
+  const txlineProgramId = new PublicKey(TXLINE_ORACLE_PROGRAM_IDS[net]);
+  const backendAdmin = new PublicKey(TXLINE_BACKEND_ADMIN_PUBKEYS[net]);
+  const txlMint = new PublicKey(TXLINE_TOKEN_MINTS[net]);
+
   // Vaults created pre-match (create-fixture) carry no seq — the match
-  // hadn't been played yet. Resolve it now from the final scoreline.
+  // hadn't been played yet. Resolve it now, preferring the final whistle
+  // record over the last observed update.
   if (entry.seq === undefined) {
     const scores = await fetchHistoricalScores(network, creds, entry.fixtureId!);
     if (!scores || scores.length === 0) {
       throw new Error(`no historical scores for fixture ${entry.fixtureId} yet — match not covered or not finished`);
     }
-    const last = scores[scores.length - 1];
-    entry.seq = last.Seq ?? (last as { seq?: number }).seq ?? scores.length;
+    const finalised =
+      [...scores].reverse().find(
+        (s) =>
+          (s as { Action?: string }).Action === "game_finalised" ||
+          (s as { StatusId?: number }).StatusId === 100
+      ) ?? scores[scores.length - 1];
+    entry.seq = (finalised as { Seq?: number }).Seq ?? (finalised as { seq?: number }).seq ?? scores.length;
     const entries = loadRegistry();
     const idx = entries.findIndex((x) => x.vaultId === entry.vaultId);
     if (idx >= 0) {
@@ -769,71 +935,246 @@ async function cmdSettleTxline(
     }
     console.log(`  resolved final seq ${entry.seq} from ${scores.length} score entries`);
   }
-  const proof = await fetchStatValidation(network, creds, entry.fixtureId!, entry.seq!, entry.statKey ?? 1);
-  const value = Number(proof.statToProve.value);
+
+  // Stat keys + V4 discrete predicate: totals claims prove two stats
+  // (home + away) summed under a binary expression; everything else is a
+  // single-stat GreaterThan.
+  const isTotals =
+    entry.statement.startsWith("total_goals_over:") ||
+    entry.statement.startsWith("total_points_over:");
+  const statKeys = isTotals ? [1, 2] : [entry.statKey ?? 1];
+  const discretePredicates: TxlineV4DiscretePredicate[] = isTotals
+    ? [
+        {
+          kind: "binary",
+          indexA: 0,
+          indexB: 1,
+          op: BinaryExpression.Add,
+          threshold: entry.threshold,
+          comparison: Comparison.GreaterThan,
+        },
+      ]
+    : [
+        {
+          kind: "single",
+          index: 0,
+          threshold: entry.threshold,
+          comparison: Comparison.GreaterThan,
+        },
+      ];
+
+  const [fixtureTicketPda] = deriveTxlineFixtureTicketPda(
+    txlineProgramId,
+    desk.publicKey,
+    entry.fixtureId!
+  );
+  const workerId = 1;
+  const domain = TXLINE_SCORES_DOMAIN;
+  const [workerTicketPda] = deriveTxlineWorkerTicketPda(
+    txlineProgramId,
+    desk.publicKey,
+    domain,
+    workerId
+  );
+
+  // ── Step 1: idempotent fixture booking (TxL ticket) ───────────────
+  if (!(await connection.getAccountInfo(fixtureTicketPda))) {
+    const userTokenAccount = getAssociatedTokenAddressSync(
+      txlMint,
+      desk.publicKey,
+      false,
+      TOKEN_2022_PROGRAM_ID
+    );
+    const [tokenTreasuryPda] = deriveTxlineTokenTreasuryPda(txlineProgramId);
+    const tokenTreasuryVault = getAssociatedTokenAddressSync(
+      txlMint,
+      tokenTreasuryPda,
+      true,
+      TOKEN_2022_PROGRAM_ID
+    );
+    const preIxs: TransactionInstruction[] = [];
+    if (!(await connection.getAccountInfo(userTokenAccount))) {
+      preIxs.push(
+        createAssociatedTokenAccountIdempotentInstruction(
+          desk.publicKey,
+          userTokenAccount,
+          desk.publicKey,
+          txlMint,
+          TOKEN_2022_PROGRAM_ID
+        )
+      );
+    }
+    const quote = await fetchBookFixtureQuote(
+      network,
+      creds,
+      entry.fixtureId!,
+      desk.publicKey.toBase58()
+    );
+    const bookPayload = {
+      user: desk.publicKey,
+      fixtureId: Number(quote.payload.fixtureId),
+      price: Number(quote.payload.price),
+      ts: BigInt(quote.payload.ts),
+      validity: BigInt(quote.payload.validity),
+    };
+    const payloadBytes = encodeTxlineBookFixturePayload(bookPayload);
+    const bookHash = createHash("sha256").update(payloadBytes).digest();
+    const ed25519Ix = Ed25519Program.createInstructionWithPublicKey({
+      publicKey: backendAdmin.toBytes(),
+      message: bookHash,
+      signature: Buffer.from(quote.signature, "base64"),
+    });
+    const bookFixtureIx = buildTxlineBookFixtureIx({
+      programId: txlineProgramId,
+      user: desk.publicKey,
+      tokenMint: txlMint,
+      userTokenAccount,
+      tokenTreasuryVault,
+      payload: bookPayload,
+    });
+    // The ed25519 ix must sit immediately before book_fixture (the
+    // program checks instructions[current - 1]).
+    const bookSig = await sendAndConfirm(
+      desk,
+      [...preIxs, ed25519Ix, bookFixtureIx],
+      "book fixture ticket (TxLINE V4)"
+    );
+    console.log(`  fixture ticket booked (${fixtureTicketPda.toBase58().slice(0, 8)}…): ${bookSig}`);
+  } else {
+    console.log(`  fixture ticket already booked (${fixtureTicketPda.toBase58().slice(0, 8)}…)`);
+  }
+
+  // ── Step 2: V4 proof + worker ticket staging ──────────────────────
+  const proof = await fetchStatValidationV4(
+    network,
+    creds,
+    entry.fixtureId!,
+    entry.seq!,
+    statKeys
+  );
+  const p = proof.payload;
+  const epochDay = epochDayFromTimestamp(Number(p.ts));
+  const [rootsPda] = deriveDailyScoresRootsPda(txlineProgramId, epochDay);
+  const mapNodes = (nodes: typeof p.fixtureProof) =>
+    normalizeProof(nodes).map((n) => ({ hash: n.hash, isRightSibling: n.isRightSibling }));
+
+  // A stale worker ticket from an aborted run blocks re-init — close it.
+  if (await connection.getAccountInfo(workerTicketPda)) {
+    const closeSig = await sendAndConfirm(
+      desk,
+      [buildTxlineCloseWorkerTicketIx({ programId: txlineProgramId, payer: desk.publicKey, domain, workerId })],
+      "close stale worker ticket"
+    );
+    console.log(`  closed stale worker ticket: ${closeSig}`);
+  }
+  const stageSig = await sendAndConfirm(
+    desk,
+    [
+      buildTxlineValidateFixtureForTreeIx({
+        programId: txlineProgramId,
+        payer: desk.publicKey,
+        dailyScoresRoots: rootsPda,
+        ts: BigInt(p.ts),
+        domain,
+        workerId,
+        summary: {
+          fixtureId: BigInt(p.summary.fixtureId),
+          updateStats: {
+            updateCount: p.summary.updateStats.updateCount,
+            minTimestamp: BigInt(p.summary.updateStats.minTimestamp),
+            maxTimestamp: BigInt(p.summary.updateStats.maxTimestamp),
+          },
+          subTreeRoot: toBytes32(p.summary.eventStatsSubTreeRoot),
+        },
+        mainTreeProof: mapNodes(p.mainTreeProof),
+      }),
+    ],
+    "validate fixture for tree (worker ticket)"
+  );
+  console.log(`  worker ticket staged (${workerTicketPda.toBase58().slice(0, 8)}…): ${stageSig}`);
+
+  // ── Step 3: Ed25519 + validate_stat_v4 inside proof-gated resolve ─
+  const eventStatRoot = toBytes32(p.eventStatRoot);
+  const payloadBytes = encodeTxlineStatValidationPayloadV2({
+    ts: BigInt(p.ts),
+    eventStatRoot,
+    fixtureProof: mapNodes(p.fixtureProof),
+    leaves: p.leaves.map((l) => ({
+      stat: { key: l.stat.key, value: l.stat.value, period: l.stat.period },
+      isZero: l.isZero ?? l.is_zero ?? false,
+    })),
+    multiproofHashes: mapNodes(p.multiproofHashes),
+    leafIndices: p.leafIndices,
+    rawMask: p.rawMask == null
+      ? null
+      : Array.isArray(p.rawMask)
+      ? Uint8Array.from(p.rawMask)
+      : Uint8Array.from(Buffer.from(p.rawMask, "base64")),
+  });
+  const payloadHash = createHash("sha256").update(payloadBytes).digest();
+  const ed25519Ix = Ed25519Program.createInstructionWithPublicKey({
+    publicKey: backendAdmin.toBytes(),
+    message: payloadHash,
+    signature: Buffer.from(proof.signature, "base64"),
+  });
+  const txlineIxData = buildTxlineValidateStatV4Data({
+    workerId,
+    payloadBytes,
+    discretePredicates,
+  });
+
+  const value = isTotals
+    ? Number(p.leaves[0].stat.value) + Number(p.leaves[1].stat.value)
+    : Number(p.leaves[0].stat.value);
   const holds = value > entry.threshold;
   const winningSide = holds ? 0 : 1; // pm-AMM Side: 0 = Yes, 1 = No
   console.log(`settling "${entry.statement}" — TxLINE-anchored final value ${value} → ${holds ? "YES" : "NO"} wins`);
-
-  const eventStatRoot = toBytes32(proof.eventStatRoot);
-  const subTreeRoot = toBytes32(proof.summary.eventStatsSubTreeRoot);
-  const mapNodes = (nodes: ReturnType<typeof normalizeProof>) =>
-    nodes.map((n) => ({ hash: n.hash, isRightSibling: n.isRightSibling }));
-  const txlineProgramId = new PublicKey(
-    TXLINE_ORACLE_PROGRAM_IDS[network === "mainnet" ? "mainnet" : "devnet"]
-  );
-  const epochDay = epochDayFromTimestamp(proof.summary.updateStats.minTimestamp);
-  const [rootsPda] = deriveDailyScoresRootsPda(txlineProgramId, epochDay);
-  const txlineIxData = buildTxlineValidateStatData({
-    ts: proof.summary.updateStats.minTimestamp,
-    fixtureSummary: {
-      fixtureId: proof.summary.fixtureId,
-      updateStats: {
-        updateCount: proof.summary.updateStats.updateCount,
-        minTimestamp: proof.summary.updateStats.minTimestamp,
-        maxTimestamp: proof.summary.updateStats.maxTimestamp,
-      },
-      eventsSubTreeRoot: subTreeRoot,
-    },
-    fixtureProof: mapNodes(normalizeProof(proof.subTreeProof)),
-    mainTreeProof: mapNodes(normalizeProof(proof.mainTreeProof)),
-    // GreaterThan — "over" claims
-    predicate: { threshold: entry.threshold, comparison: 0 },
-    statA: {
-      statToProve: {
-        key: proof.statToProve.key,
-        value: proof.statToProve.value,
-        period: proof.statToProve.period ?? 0,
-      },
-      eventStatRoot,
-      statProof: mapNodes(normalizeProof(proof.statProof)),
-    },
-    statB: null,
-    op: null,
-  });
 
   const resolveIx = buildResolvePmammVaultIx(
     desk.publicKey,
     vaultPda,
     new PublicKey(entry.marketPda),
     txlineProgramId,
-    [rootsPda],
+    [
+      // validate_stat_v4 takes `user` as writable + signer — the
+      // settlement program forwards these metas to the validator CPI.
+      { pubkey: desk.publicKey, isSigner: true, isWritable: true },
+      workerTicketPda,
+      fixtureTicketPda,
+      SYSVAR_INSTRUCTIONS_PUBKEY,
+      rootsPda,
+    ],
     entry.statement,
     eventStatRoot,
     winningSide,
     txlineIxData
   );
-  const sig = await sendAndConfirm(
-    desk,
-    [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
-      resolveIx,
-    ],
-    "proof-gated resolve (TxLINE Merkle proof)"
-  );
-  console.log(
-    `resolved proof-gated — TxLINE Merkle proof verified on-chain (${proof.statProof.length} stat nodes + ` +
-      `${proof.subTreeProof.length} subtree + ${proof.mainTreeProof.length} main), vault CPI signed by ` +
-      `${derivePmammResolverPda()[0].toBase58()}: ${sig}`
-  );
+  try {
+    const sig = await sendAndConfirm(
+      desk,
+      [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+        ed25519Ix,
+        resolveIx,
+      ],
+      "proof-gated resolve (TxLINE V4 stat proof)"
+    );
+    console.log(
+      `resolved proof-gated — TxLINE V4 proof verified on-chain (${p.leaves.length} leaves, ` +
+        `${p.fixtureProof.length} fixture + ${p.mainTreeProof.length} main proof nodes), vault CPI signed by ` +
+        `${derivePmammResolverPda()[0].toBase58()}: ${sig}`
+    );
+  } finally {
+    // ── Step 4: reclaim worker ticket rent ──────────────────────────
+    try {
+      const closeSig = await sendAndConfirm(
+        desk,
+        [buildTxlineCloseWorkerTicketIx({ programId: txlineProgramId, payer: desk.publicKey, domain, workerId })],
+        "close worker ticket"
+      );
+      console.log(`  worker ticket closed (rent reclaimed): ${closeSig}`);
+    } catch (e) {
+      console.warn(`  worker ticket close failed (retry later): ${e instanceof Error ? e.message : e}`);
+    }
+  }
 }

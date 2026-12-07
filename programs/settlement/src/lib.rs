@@ -357,24 +357,29 @@ pub mod settlement {
             anchor_infos.len() >= binding.anchor_count as usize,
             SettlementError::AnchorAccountsNotBound
         );
-        for (i, bound) in binding
+        for bound in binding
             .anchor_accounts
             .iter()
             .take(binding.anchor_count as usize)
-            .enumerate()
         {
-            require_keys_eq!(
-                anchor_infos[i].key(),
-                *bound,
+            require!(
+                anchor_infos.iter().any(|a| a.key() == *bound),
                 SettlementError::AnchorAccountsNotBound
             );
         }
 
         // 1) Proof-verify CPI — identical contract to resolve_market,
-        //    now against the bound verifier.
+        //    now against the bound verifier. Signer/writable flags are
+        //    forwarded from the caller's remaining accounts so validators
+        //    that need a writable signer (e.g. validate_stat_v4) work
+        //    while readonly validators stay unchanged.
         let metas = anchor_infos
             .iter()
-            .map(|a| AccountMeta::new_readonly(a.key(), false))
+            .map(|a| AccountMeta {
+                pubkey: a.key(),
+                is_signer: a.is_signer,
+                is_writable: a.is_writable,
+            })
             .collect::<Vec<_>>();
         let validate_ix = Instruction {
             program_id: validator_program,

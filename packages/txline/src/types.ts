@@ -167,6 +167,52 @@ export interface StatValidationResponse {
   statProofs?: ProofNode[][];
 }
 
+// ── V4 proof-gated flow (book_fixture → stat-validation-v4) ─────────
+
+export interface BookFixtureQuoteResponse {
+  payload: {
+    user: string;
+    fixtureId: number;
+    price: number | string;
+    ts: number | string;
+    validity: number | string;
+  };
+  /** base64 Ed25519 signature by the backend admin. */
+  signature: string;
+}
+
+export interface StatValidationV4Leaf {
+  stat: { key: number; value: number; period: number };
+  isZero?: boolean;
+  is_zero?: boolean;
+  statProof?: ProofNode[];
+}
+
+export interface StatValidationV4Response {
+  version?: string | number;
+  payload: {
+    ts: number;
+    eventStatRoot: string | number[];
+    fixtureProof: ProofNode[];
+    leaves: StatValidationV4Leaf[];
+    multiproofHashes: ProofNode[];
+    leafIndices: number[];
+    rawMask?: string | number[] | null;
+    summary: {
+      fixtureId: number;
+      updateStats: {
+        updateCount: number;
+        minTimestamp: number;
+        maxTimestamp: number;
+      };
+      eventStatsSubTreeRoot: string | number[];
+    };
+    mainTreeProof: ProofNode[];
+  };
+  /** base64 Ed25519 signature by the backend admin. */
+  signature: string;
+}
+
 // ── Credentials ─────────────────────────────────────────────────────
 
 export interface TxLineCredentials {

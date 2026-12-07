@@ -19,6 +19,7 @@
  */
 
 import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import type { AccountMeta } from "@solana/web3.js";
 import { SETTLEMENT_PROGRAM_ID } from "./programIds";
 
 // TxLINE validate_stat instruction discriminator (from the TxLINE IDL).
@@ -450,7 +451,10 @@ export function derivePmammResolverPda(): [PublicKey, number] {
  *                   Stoppage PDA; enforced inside the vault CPI)
  * @param market - The AMM market the vault launched
  * @param validatorProgram - The oracle validator program id
- * @param validatorAccounts - Readonly accounts the validator reads
+ * @param validatorAccounts - Accounts the validator reads. Plain
+ *   PublicKeys map to readonly non-signer metas; pass AccountMeta
+ *   objects when the validator needs a signer or writable account
+ *   (e.g. TxLINE validate_stat_v4's `user`).
  * @param statement - The human-readable statement being proven
  * @param merkleRoot - The anchored Merkle root (32 bytes)
  * @param winningSide - pm-AMM Side: 0 = Yes (claim holds), 1 = No
@@ -461,7 +465,7 @@ export function buildResolvePmammVaultIx(
   betVault: PublicKey,
   market: PublicKey,
   validatorProgram: PublicKey,
-  validatorAccounts: PublicKey[],
+  validatorAccounts: Array<PublicKey | AccountMeta>,
   statement: string,
   merkleRoot: Uint8Array,
   winningSide: number,
@@ -499,13 +503,15 @@ export function buildResolvePmammVaultIx(
     { pubkey: derivePmammBindingPda(betVault)[0], isSigner: false, isWritable: false },
     { pubkey: deriveResolutionPda(market)[0], isSigner: false, isWritable: true },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    // remaining_accounts: validator program first, then its readonly accounts
+    // remaining_accounts: validator program first, then the accounts it
+    // reads — signer/writable flags forwarded per entry so validators
+    // needing a writable signer still work.
     { pubkey: validatorProgram, isSigner: false, isWritable: false },
-    ...validatorAccounts.map((acc) => ({
-      pubkey: acc,
-      isSigner: false,
-      isWritable: false,
-    })),
+    ...validatorAccounts.map((acc) =>
+      acc instanceof PublicKey
+        ? { pubkey: acc, isSigner: false, isWritable: false }
+        : acc
+    ),
   ];
 
   return new TransactionInstruction({
@@ -595,5 +601,341 @@ export function buildBindPmammVaultIx(
     programId: new PublicKey(SETTLEMENT_PROGRAM_ID),
     data,
     keys,
+  });
+}
+
+// ── TxLINE V4 proof-gated flow ──────────────────────────────────────
+//
+// Live devnet TxLINE (v1.5.17) uses a 3-step flow:
+//   1. book_fixture           — user pays TxL tokens for a fixture ticket
+//   2. validate_fixture_for_tree — stage a worker ticket (fixture summary)
+//   3. Ed25519 + validate_stat_v4 — the backend-admin-signed proof gates
+//      settlement; close_worker_ticket reclaims rent afterwards.
+//
+// Layouts below are the exact Anchor IDL shapes from txoracle.json
+// v1.5.17 (devnet 6pW64gN1…wyP2J).
+
+/** Backend admin key that signs book-fixture quotes and V4 proofs. */
+export const TXLINE_BACKEND_ADMIN_PUBKEYS = {
+  devnet: "Ah5xwzHxRYBBV3BWHDCHdfzQJfBehzGQcc7A9QX1DLUB",
+  mainnet: "4nKMUKBLC3Th2dkFi3WFSoQc2xBCTLrmPFUmtauE8RMc",
+} as const;
+
+/** TxL Token-2022 mints used by book_fixture. */
+export const TXLINE_TOKEN_MINTS = {
+  devnet: "4Zao8ocPhmMgq7PdsYWyxvqySMGx7xb9cMftPMkEokRG",
+  mainnet: "Zhw9TVKp68a1QrftncMSd6ELXKDtpVMNuMGr1jNwdeL",
+} as const;
+
+/** TxLINE domain id for the scores tree (worker_ticket seed). */
+export const TXLINE_SCORES_DOMAIN = 1;
+
+/** Sysvar instructions account (Ed25519 sig index checks). */
+const SYSVAR_INSTRUCTIONS_PUBKEY_LOCAL = new PublicKey(
+  "Sysvar1nstructions1111111111111111111111111"
+);
+const TOKEN_2022_PROGRAM_ID_LOCAL = new PublicKey(
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+);
+const ASSOCIATED_TOKEN_PROGRAM_ID_LOCAL = new PublicKey(
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+);
+
+function encodeI64v(val: number | bigint): Buffer {
+  const buf = Buffer.alloc(8);
+  buf.writeBigInt64LE(BigInt(val), 0);
+  return buf;
+}
+
+function encodeU16(val: number): Buffer {
+  const buf = Buffer.alloc(2);
+  buf.writeUInt16LE(val, 0);
+  return buf;
+}
+
+// ── V4 PDAs ─────────────────────────────────────────────────────────
+
+/** ["fixture_ticket", user, u32le(fixtureId)] */
+export function deriveTxlineFixtureTicketPda(
+  programId: PublicKey,
+  user: PublicKey,
+  fixtureId: number
+): [PublicKey, number] {
+  const seed = Buffer.alloc(4);
+  seed.writeUInt32LE(fixtureId, 0);
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("fixture_ticket"), user.toBuffer(), seed],
+    programId
+  );
+}
+
+/** ["worker_ticket", user, u8(domain), u16le(workerId)] */
+export function deriveTxlineWorkerTicketPda(
+  programId: PublicKey,
+  user: PublicKey,
+  domain: number,
+  workerId: number
+): [PublicKey, number] {
+  const id = Buffer.alloc(2);
+  id.writeUInt16LE(workerId, 0);
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("worker_ticket"), user.toBuffer(), Buffer.from([domain]), id],
+    programId
+  );
+}
+
+/** ["token_treasury_v2"] */
+export function deriveTxlineTokenTreasuryPda(
+  programId: PublicKey
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("token_treasury_v2")],
+    programId
+  );
+}
+
+// ── V4 encoders & instruction builders ──────────────────────────────
+
+/**
+ * BookFixturePayload: user(32) || u32le(fixtureId) || u32le(price) ||
+ * i64le(ts) || i64le(validity) — 56 bytes. This exact byte string is
+ * what the backend admin's Ed25519 signature covers.
+ */
+export function encodeTxlineBookFixturePayload(payload: {
+  user: PublicKey;
+  fixtureId: number;
+  price: number;
+  ts: number | bigint;
+  validity: number | bigint;
+}): Buffer {
+  return Buffer.concat([
+    payload.user.toBuffer(),
+    encodeU32(payload.fixtureId),
+    encodeU32(payload.price),
+    encodeI64v(payload.ts),
+    encodeI64v(payload.validity),
+  ]);
+}
+
+/**
+ * book_fixture — sha256("global:book_fixture")[0..8] +
+ * BookFixturePayload. The ed25519 sig-verify instruction must sit
+ * immediately before this ix in the transaction.
+ */
+export function buildTxlineBookFixtureIx(params: {
+  programId: PublicKey;
+  user: PublicKey;
+  tokenMint: PublicKey;
+  userTokenAccount: PublicKey;
+  tokenTreasuryVault: PublicKey;
+  payload: {
+    user: PublicKey;
+    fixtureId: number;
+    price: number;
+    ts: number | bigint;
+    validity: number | bigint;
+  };
+}): TransactionInstruction {
+  const discriminator = Buffer.from([48, 127, 234, 70, 187, 214, 206, 109]);
+  const [fixtureTicketPda] = deriveTxlineFixtureTicketPda(
+    params.programId,
+    params.user,
+    params.payload.fixtureId
+  );
+  const [tokenTreasuryPda] = deriveTxlineTokenTreasuryPda(params.programId);
+  return new TransactionInstruction({
+    programId: params.programId,
+    data: Buffer.concat([discriminator, encodeTxlineBookFixturePayload(params.payload)]),
+    keys: [
+      { pubkey: params.user, isSigner: true, isWritable: true },
+      { pubkey: fixtureTicketPda, isSigner: false, isWritable: true },
+      { pubkey: params.tokenMint, isSigner: false, isWritable: false },
+      { pubkey: params.userTokenAccount, isSigner: false, isWritable: true },
+      { pubkey: params.tokenTreasuryVault, isSigner: false, isWritable: true },
+      { pubkey: tokenTreasuryPda, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY_LOCAL, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_2022_PROGRAM_ID_LOCAL, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: ASSOCIATED_TOKEN_PROGRAM_ID_LOCAL, isSigner: false, isWritable: false },
+    ],
+  });
+}
+
+/**
+ * validate_fixture_for_tree — sha256("global:validate_fixture_for_tree")[0..8]
+ * + FixtureForTreeValidationInput:
+ *   i64le(ts) || u8(domain) || u16le(workerId) || i64le(fixtureId) ||
+ *   i32le(updateCount) || i64le(minTimestamp) || i64le(maxTimestamp) ||
+ *   subTreeRoot(32) || vec<ProofNode>(mainTreeProof)
+ */
+export function buildTxlineValidateFixtureForTreeIx(params: {
+  programId: PublicKey;
+  payer: PublicKey;
+  dailyScoresRoots: PublicKey;
+  ts: number | bigint;
+  domain: number;
+  workerId: number;
+  summary: {
+    fixtureId: number | bigint;
+    updateStats: {
+      updateCount: number;
+      minTimestamp: number | bigint;
+      maxTimestamp: number | bigint;
+    };
+    subTreeRoot: Uint8Array;
+  };
+  mainTreeProof: ProofNode[];
+}): TransactionInstruction {
+  const discriminator = Buffer.from([118, 85, 77, 234, 117, 87, 168, 190]);
+  const [workerTicketPda] = deriveTxlineWorkerTicketPda(
+    params.programId,
+    params.payer,
+    params.domain,
+    params.workerId
+  );
+  const args = Buffer.concat([
+    encodeI64v(params.ts),
+    encodeU8(params.domain),
+    encodeU16(params.workerId),
+    encodeI64v(params.summary.fixtureId),
+    encodeI32(params.summary.updateStats.updateCount),
+    encodeI64v(params.summary.updateStats.minTimestamp),
+    encodeI64v(params.summary.updateStats.maxTimestamp),
+    Buffer.from(params.summary.subTreeRoot),
+    encodeVec(params.mainTreeProof.map(encodeProofNode)),
+  ]);
+  return new TransactionInstruction({
+    programId: params.programId,
+    data: Buffer.concat([discriminator, args]),
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: workerTicketPda, isSigner: false, isWritable: true },
+      { pubkey: params.dailyScoresRoots, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+  });
+}
+
+/**
+ * StatValidationPayload::V2 enum encoding:
+ *   u8(1) || i64le(ts) || eventStatRoot(32) || vec<ProofNode>(fixtureProof)
+ *   || vec<StatLeafV2>(leaves)   — each u32le(key)||i32le(value)||i32le(period)||u8(isZero)
+ *   || vec<ProofNode>(multiproofHashes) || vec<u32>(leafIndices)
+ *   || option<[u8;512]>(rawMask)
+ */
+export function encodeTxlineStatValidationPayloadV2(params: {
+  ts: number | bigint;
+  eventStatRoot: Uint8Array;
+  fixtureProof: ProofNode[];
+  leaves: Array<{
+    stat: { key: number; value: number; period: number };
+    isZero: boolean;
+  }>;
+  multiproofHashes: ProofNode[];
+  leafIndices: number[];
+  rawMask?: Uint8Array | null;
+}): Buffer {
+  const leafBufs = params.leaves.map((l) =>
+    Buffer.concat([
+      encodeU32(l.stat.key),
+      encodeI32(l.stat.value),
+      encodeI32(l.stat.period),
+      encodeU8(l.isZero ? 1 : 0),
+    ])
+  );
+  return Buffer.concat([
+    encodeU8(1), // variant V2
+    encodeI64v(params.ts),
+    Buffer.from(params.eventStatRoot),
+    encodeVec(params.fixtureProof.map(encodeProofNode)),
+    encodeVec(leafBufs),
+    encodeVec(params.multiproofHashes.map(encodeProofNode)),
+    encodeVec(params.leafIndices.map(encodeU32)),
+    encodeOption(params.rawMask ?? null, (m) => Buffer.from(m)),
+  ]);
+}
+
+/** Discrete predicate inside the V4 NDimensionalStrategy. */
+export type TxlineV4DiscretePredicate =
+  | { kind: "single"; index: number; threshold: number; comparison: Comparison }
+  | {
+      kind: "binary";
+      indexA: number;
+      indexB: number;
+      op: BinaryExpression;
+      threshold: number;
+      comparison: Comparison;
+    };
+
+function encodeStatPredicate(p: TxlineV4DiscretePredicate): Buffer {
+  if (p.kind === "single") {
+    return Buffer.concat([
+      encodeU8(0),
+      encodeU8(p.index),
+      encodeI32(p.threshold),
+      encodeU8(p.comparison),
+    ]);
+  }
+  return Buffer.concat([
+    encodeU8(1),
+    encodeU8(p.indexA),
+    encodeU8(p.indexB),
+    encodeU8(p.op),
+    encodeI32(p.threshold),
+    encodeU8(p.comparison),
+  ]);
+}
+
+/**
+ * validate_stat_v4 instruction data — sha256("global:validate_stat_v4")[0..8]
+ * + u16le(workerId) || payloadBytes || NDimensionalStrategy:
+ *   u32le(0) geometric_targets || u8(0) distance_predicate:None ||
+ *   u32le(n) discrete_predicates + each StatPredicate.
+ */
+export function buildTxlineValidateStatV4Data(params: {
+  workerId: number;
+  payloadBytes: Buffer;
+  discretePredicates: TxlineV4DiscretePredicate[];
+}): Buffer {
+  const discriminator = Buffer.from([17, 11, 195, 64, 250, 26, 27, 211]);
+  return Buffer.concat([
+    discriminator,
+    encodeU16(params.workerId),
+    params.payloadBytes,
+    encodeU32(0), // geometric_targets: empty
+    encodeU8(0), // distance_predicate: None
+    encodeU32(params.discretePredicates.length),
+    ...params.discretePredicates.map(encodeStatPredicate),
+  ]);
+}
+
+/**
+ * close_worker_ticket — sha256("global:close_worker_ticket")[0..8] +
+ * u8(domain) || u16le(workerId). Reclaims the worker ticket rent.
+ */
+export function buildTxlineCloseWorkerTicketIx(params: {
+  programId: PublicKey;
+  payer: PublicKey;
+  domain: number;
+  workerId: number;
+}): TransactionInstruction {
+  const discriminator = Buffer.from([51, 20, 55, 115, 249, 56, 9, 14]);
+  const [workerTicketPda] = deriveTxlineWorkerTicketPda(
+    params.programId,
+    params.payer,
+    params.domain,
+    params.workerId
+  );
+  return new TransactionInstruction({
+    programId: params.programId,
+    data: Buffer.concat([
+      discriminator,
+      encodeU8(params.domain),
+      encodeU16(params.workerId),
+    ]),
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: workerTicketPda, isSigner: false, isWritable: true },
+    ],
   });
 }

@@ -17,6 +17,8 @@ import type {
   Network,
   TxLineCredentials,
   StatValidationResponse,
+  StatValidationV4Response,
+  BookFixtureQuoteResponse,
   ProofNode,
 } from "./types";
 import { getApiBase } from "./config";
@@ -90,6 +92,51 @@ export async function fetchStatValidationV2(
     throw new Error(`V2 stat validation failed: ${resp.status} ${await resp.text()}`);
   }
   return (await resp.json()) as StatValidationResponse;
+}
+
+// ── V4 flow (book_fixture → validate_fixture_for_tree → validate_stat_v4)
+
+/**
+ * Fetch a signed book_fixture quote from the backend admin (V4 step 1).
+ */
+export async function fetchBookFixtureQuote(
+  network: Network,
+  creds: TxLineCredentials,
+  fixtureId: number,
+  pubkey: string
+): Promise<BookFixtureQuoteResponse> {
+  const url = `${getApiBase(network)}/quotes/book-fixture?fixtureId=${fixtureId}&pubkey=${pubkey}`;
+  const resp = await fetch(url, {
+    headers: { ...authHeaders(creds), "Content-Type": "application/json" },
+  });
+  if (!resp.ok) {
+    throw new Error(`Book fixture quote failed: ${resp.status} ${await resp.text()}`);
+  }
+  return (await resp.json()) as BookFixtureQuoteResponse;
+}
+
+/**
+ * Fetch a V4 stat-validation proof (V4 step 2's response shape).
+ *
+ * @param statKeys - stat keys to validate; order defines strategy indexes
+ */
+export async function fetchStatValidationV4(
+  network: Network,
+  creds: TxLineCredentials,
+  fixtureId: number,
+  seq: number,
+  statKeys: number[]
+): Promise<StatValidationV4Response> {
+  const url = `${getApiBase(
+    network
+  )}/scores/stat-validation-v4?fixtureId=${fixtureId}&seq=${seq}&statKeys=${statKeys.join(",")}`;
+  const resp = await fetch(url, {
+    headers: { ...authHeaders(creds), "Content-Type": "application/json" },
+  });
+  if (!resp.ok) {
+    throw new Error(`V4 stat validation failed: ${resp.status} ${await resp.text()}`);
+  }
+  return (await resp.json()) as StatValidationV4Response;
 }
 
 // ── Proof helpers ───────────────────────────────────────────────────
