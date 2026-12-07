@@ -38,6 +38,14 @@ function short(base58: string): string {
   return `${base58.slice(0, 4)}…${base58.slice(-4)}`;
 }
 
+function StepCheck() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M2 6.5l2.5 2.5L10 3.5" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function TradeDrawer() {
   const signer = usePmammSigner();
   const { vaults } = usePmammVaults();
@@ -126,26 +134,54 @@ export function TradeDrawer() {
         <PotSplitBar yes={vault.yesTotal} no={vault.noTotal} unit="mUSDC" winningSide={fixture.winningSide} />
         <LifecycleStepper state={fixture.state} />
 
+        {isCommitting && (
+          <ol className="st-drawer-steps" aria-label="Commit steps">
+            <li className={`st-drawer-step${signer.handle ? " is-done" : " is-active"}`}>
+              {signer.handle ? <StepCheck /> : null}
+              <span>Signer</span>
+            </li>
+            <li className={`st-drawer-step${signer.handle && !dryBalance ? " is-done" : signer.handle ? " is-active" : ""}`}>
+              {signer.handle && !dryBalance ? <StepCheck /> : null}
+              <span>Devnet funds</span>
+            </li>
+            <li className={`st-drawer-step${hasPosition || signer.txState.phase === "done" ? " is-done" : signer.handle && !dryBalance ? " is-active" : ""}`}>
+              {hasPosition || signer.txState.phase === "done" ? <StepCheck /> : null}
+              <span>Commit</span>
+            </li>
+          </ol>
+        )}
+
         {vault.binding && (
           <p className="st-drawer-binding">
             Verifier pinned at creation · immutable on-chain · PDA authority
           </p>
         )}
 
-        {signer.txState.phase !== "idle" && (
-          <p className={`st-drawer-tx st-drawer-tx--${signer.txState.phase}`}>
-            {signer.txState.phase === "working" ? "⏳ " : signer.txState.phase === "error" ? "✗ " : "✓ "}
-            {signer.txState.note}
-            {signer.txState.phase === "done" && signer.txState.sig && (
-              <>
-                {" "}
-                <a href={explorerTx(signer.txState.sig)} target="_blank" rel="noreferrer">
-                  tx ↗
-                </a>
-              </>
+        {signer.txState.phase === "done" && signer.txState.sig ? (
+          <div className="st-ticket-stub">
+            <span className="st-stamp st-stamp--yes">Ticket stamped</span>
+            <p className="st-ticket-note">{signer.txState.note}</p>
+            {hasPosition && (
+              <p className="st-ticket-pos st-tabular">
+                Position · {pos!.yesAmount.toFixed(0)} YES · {pos!.noAmount.toFixed(0)} NO
+              </p>
             )}
+            <a href={explorerTx(signer.txState.sig)} target="_blank" rel="noreferrer">
+              Solana Explorer ↗
+            </a>
+          </div>
+        ) : signer.txState.phase !== "idle" ? (
+          <p className={`st-drawer-tx st-drawer-tx--${signer.txState.phase}`}>
+            {signer.txState.phase === "working" ? (
+              <span className="st-pulse-dot" aria-hidden="true" />
+            ) : signer.txState.phase === "error" ? (
+              <svg className="st-drawer-tx-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.5" fill="none" />
+              </svg>
+            ) : null}
+            {signer.txState.note}
           </p>
-        )}
+        ) : null}
 
         {!signer.handle ? (
           <div className="st-drawer-actions">

@@ -1132,6 +1132,132 @@ a {
   border-color: var(--border-live);
   color: var(--text-primary);
 }
+
+/* Guided 3-step commit rail */
+.st-drawer-steps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.st-drawer-step {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "DM Mono", monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: transparent;
+  white-space: nowrap;
+}
+.st-drawer-step + .st-drawer-step {
+  margin-left: 18px;
+}
+.st-drawer-step + .st-drawer-step::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  width: 18px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+.st-drawer-step.is-done {
+  color: var(--lime);
+  border-color: rgba(0, 255, 136, 0.28);
+}
+.st-drawer-step.is-active {
+  color: var(--text-primary);
+  border-color: var(--lime);
+}
+
+/* Stamped matchday ticket confirmation */
+.st-ticket-stub {
+  margin-top: 12px;
+  padding: 12px 12px 10px;
+  border-top: 1px dashed rgba(0, 255, 136, 0.3);
+  display: grid;
+  gap: 6px;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.st-ticket-stub .st-ticket-note {
+  margin: 0;
+}
+.st-ticket-stub .st-ticket-pos {
+  margin: 0;
+  color: var(--text-primary);
+}
+.st-ticket-stub a {
+  color: var(--lime);
+  text-decoration: none;
+}
+
+/* Clean tx-state affordances (no emoji) */
+.st-pulse-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--lime);
+  animation: st-pulse 1.1s ease-in-out infinite;
+}
+.st-drawer-tx-icon {
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+@keyframes st-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-pulse-dot { animation: none; }
+}
+
+/* Inline proof dossier on settled cards */
+.st-fixture-proof-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(148, 179, 224, 0.24);
+  display: grid;
+  gap: 7px;
+  font-family: "DM Mono", monospace;
+  font-size: 10.5px;
+}
+.st-proof-row {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 10px;
+}
+.st-proof-k {
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 9.5px;
+  padding-top: 1px;
+}
+.st-proof-v {
+  color: var(--text-secondary);
+}
+.st-proof-v a {
+  color: var(--lime);
+  text-decoration: none;
+}
+.st-proof-dim {
+  color: var(--text-dim);
+}
+
 .st-drawer-tx--error {
   border-color: rgba(255, 122, 144, 0.45);
   color: #ff9db0;
@@ -1811,7 +1937,7 @@ a {
   padding: 16px 20px 14px;
   background:
     linear-gradient(180deg, rgba(9, 16, 34, 0.72), rgba(15, 26, 51, 0.97)),
-    url("/campaign/web/invite-hero.webp") center 30% / cover no-repeat;
+    url("/campaign/web/mancity-chelsea.webp") center 30% / cover no-repeat;
   border-bottom: 1px solid var(--border-subtle);
 }
 

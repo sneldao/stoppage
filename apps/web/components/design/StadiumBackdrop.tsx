@@ -1,9 +1,10 @@
 "use client";
 
-export type StadiumScene = "derby" | "handoff" | "receipt" | "desk" | "tailgate";
+export type StadiumScene = "derby" | "mancity" | "handoff" | "receipt" | "desk" | "tailgate";
 
 const SCENE_SRC: Record<StadiumScene, string> = {
   derby: "/campaign/web/invite-hero.webp",
+  mancity: "/campaign/web/mancity-chelsea.webp",
   handoff: "/campaign/web/selfserve-hero.webp",
   receipt: "/campaign/web/receipt-hero.webp",
   desk: "/campaign/web/desk-table-clean.webp",
@@ -12,6 +13,7 @@ const SCENE_SRC: Record<StadiumScene, string> = {
 
 const SCENE_POS: Record<StadiumScene, string> = {
   derby: "center 28%",
+  mancity: "center 28%",
   handoff: "center 34%",
   receipt: "center 30%",
   desk: "center 42%",

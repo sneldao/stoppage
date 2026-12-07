@@ -86,9 +86,20 @@ function primaryCta(fixture: UnifiedFixture): { label: string; href: string } {
     return fixture.venue === "pmamm"
       ? { label: "Trade live vault →", href: fixture.href }
       : { label: "Watch live →", href: fixture.matchRoomHref ?? fixture.href };
-  if (fixture.state === "settled") return { label: "Verify proof →", href: "/receipts" };
   if (fixture.state === "settling") return { label: "Inspect market →", href: fixture.href };
   return { label: "Inspect market →", href: fixture.href };
+}
+
+const ATOMIC_RESOLVE_TX =
+  "https://explorer.solana.com/tx/5Ur6cNFyoLn7VtYDAbhc9rPoPqqDhQvWfkaoJ3jNcZxPtAwCH5JEwJMVztQZrr8usidkYjLXcATWfqB9AJrScVHH?cluster=devnet";
+
+function isAtomicSettled(fixture: UnifiedFixture): boolean {
+  return (
+    fixture.id === "pmamm-257785854495155" ||
+    fixture.id === "7yNQ1b5eUqYXBvtrTi3XTjai7RbZFVUFk3HjoNt3xvTT" ||
+    fixture.rawVault?.vaultId === "257785854495155" ||
+    fixture.rawMarket?.id === "7yNQ1b5eUqYXBvtrTi3XTjai7RbZFVUFk3HjoNt3xvTT"
+  );
 }
 
 /** The one canonical fixture object, at three zoom levels. */
@@ -100,6 +111,7 @@ export function FixtureCard({
   variant?: "hero" | "row" | "compact";
 }) {
   const { openTradeDrawer } = usePmammSigner();
+  const [proofOpen, setProofOpen] = useState(false);
   const pill = STATE_PILL[fixture.state];
   const cta = primaryCta(fixture);
   const drawerCta =
@@ -160,8 +172,62 @@ export function FixtureCard({
         </div>
       )}
 
+      {fixture.state === "settled" && proofOpen && (
+        <div className="st-fixture-proof-detail">
+          <div className="st-proof-row">
+            <span className="st-proof-k">Verifier</span>
+            <span className="st-proof-v">{fixture.validatorLabel}</span>
+          </div>
+          <div className="st-proof-row">
+            <span className="st-proof-k">Bound claim</span>
+            <span className="st-proof-v">{fixture.proofStatement || fixture.question}</span>
+          </div>
+          <div className="st-proof-row">
+            <span className="st-proof-k">Authority</span>
+            <span className="st-proof-v">
+              {fixture.venue === "pmamm"
+                ? "Stoppage PDA (35Pay49…HYwi) · 0 admin keys"
+                : "Proof-gated settlement PDA · 0 admin keys"}
+            </span>
+          </div>
+          <div className="st-proof-row">
+            <span className="st-proof-k">On-chain proof</span>
+            <span className="st-proof-v">
+              {isAtomicSettled(fixture) ? (
+                <>
+                  <a href={ATOMIC_RESOLVE_TX} target="_blank" rel="noreferrer">
+                    Atomic resolve tx ↗
+                  </a>
+                  <span className="st-proof-dim"> · claim tx KVRL9fp…</span>
+                </>
+              ) : fixture.explorerUrl ? (
+                <a href={fixture.explorerUrl} target="_blank" rel="noreferrer">
+                  Market account ↗
+                </a>
+              ) : (
+                "On-chain record linked on receipts"
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="st-fixture-cta">
-        {drawerCta ? (
+        {fixture.state === "settled" ? (
+          <>
+            <button
+              type="button"
+              className="st-btn st-btn--primary"
+              aria-expanded={proofOpen}
+              onClick={() => setProofOpen((v) => !v)}
+            >
+              {proofOpen ? "Hide proof ▴" : "Inspect proof ▾"}
+            </button>
+            <Link href="/receipts" className="st-fixture-cta-alt">
+              All receipts →
+            </Link>
+          </>
+        ) : drawerCta ? (
           <>
             <button
               type="button"

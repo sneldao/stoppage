@@ -108,7 +108,7 @@ export default function Home() {
 
   return (
     <main className="app-shell st-has-backdrop">
-      <StadiumBackdrop scene="derby" height="hero" />
+      <StadiumBackdrop scene="mancity" height="hero" />
       <MomentAlert signalType={null} signalVersion={0} snapshot={null} />
       <StreakCelebration history={history} />
       <ReminderWatcher fixtures={fixtures} />
